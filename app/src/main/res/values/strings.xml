@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">Gabelwurf</string>
+    <string name="tab_diary">Tagebuch</string>
+    <string name="tab_analytics">Analysen</string>
+    <string name="tab_add">Hinzufügen</string>
+    <string name="tab_squad">Squad</string>
+    <string name="tab_settings">Einstellungen</string>
+    <string name="action_undo">Rückgängig</string>
+    <string name="action_cancel">Abbrechen</string>
+    <string name="action_save">Speichern</string>
+    <string name="action_delete">Löschen</string>
+    <string name="action_close">Schließen</string>
+    <string name="share_unavailable">Teilen auf diesem Gerät nicht verfügbar.</string>
+    <string name="ocr_file_too_large">Das Foto ist größer als 8 MB. Bitte wähle ein kleineres Bild.</string>
+    <string name="ocr_file_read_error">Das Foto konnte nicht gelesen werden.</string>
+</resources>

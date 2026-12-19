@@ -1,0 +1,6 @@
+{
+  "name": "Gabelwurf",
+  "description": "Datenschutzfreundlicher Kalorien- und Makronährstoff-Tracker mit lokalem Speicher, Barcode-Scanner, TDEE-Analyse, Squad-Sharing und optionaler KI-Unterstützung.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

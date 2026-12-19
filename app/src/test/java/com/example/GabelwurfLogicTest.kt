@@ -1,0 +1,186 @@
+package com.example
+
+import com.example.domain.logic.NutritionCalculator
+import com.example.domain.model.ActivityEntry
+import com.example.domain.model.BodyMeasurement
+import com.example.domain.model.DailyGoals
+import com.example.domain.model.DiaryEntry
+import com.example.domain.model.FoodFilterMode
+import com.example.domain.model.FoodProduct
+import com.example.domain.model.MealType
+import com.example.domain.util.DateUtil
+import com.example.domain.util.GermanNumberUtil
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.TimeZone
+
+class GabelwurfLogicTest {
+
+    @Test
+    fun `dateKey UTC round-trip is stable across negative and positive timezones`() {
+        val originalTz = TimeZone.getDefault()
+        try {
+            listOf("America/Los_Angeles", "UTC", "Europe/Berlin", "Asia/Tokyo").forEach { tzId ->
+                TimeZone.setDefault(TimeZone.getTimeZone(tzId))
+                val key = "2026-03-29"
+                val millis = DateUtil.dateKeyToEpochMillis(key)
+                assertEquals("Failed in timezone $tzId", key, DateUtil.epochMillisToDateKey(millis))
+            }
+        } finally {
+            TimeZone.setDefault(originalTz)
+        }
+    }
+
+    @Test
+    fun `isValidDateKey accepts real dates and rejects malformed ones`() {
+        assertTrue(DateUtil.isValidDateKey("2026-12-19"))
+        assertFalse(DateUtil.isValidDateKey("2026-02-30"))
+        assertFalse(DateUtil.isValidDateKey("19.12.2026"))
+        assertFalse(DateUtil.isValidDateKey(""))
+    }
+
+    @Test
+    fun `parseDecimal handles German comma, dot, spaces, and invalid inputs`() {
+        assertEquals(72.5, GermanNumberUtil.parseDecimal("72,5")!!, 0.001)
+        assertEquals(72.5, GermanNumberUtil.parseDecimal(" 72.5 ")!!, 0.001)
+        assertNull(GermanNumberUtil.parseDecimal("NaN"))
+        assertNull(GermanNumberUtil.parseDecimal("Infinity"))
+        assertNull(GermanNumberUtil.parseDecimal("abc"))
+    }
+
+    @Test
+    fun `recalculateEntry uses linked product to eliminate rounding drift`() {
+        val oats = FoodProduct(
+            id = "oats",
+            name = "Haferflocken",
+            kcalPer100g = 372.0,
+            proteinPer100g = 13.5,
+            carbsPer100g = 58.7,
+            fatPer100g = 7.0,
+            fiberPer100g = 10.0,
+            defaultServingG = 50
+        )
+        val tinyOriginal = DiaryEntry(
+            id = "e1",
+            dateKey = "2026-12-19",
+            meal = MealType.FRUEHSTUECK.id,
+            productId = oats.id,
+            name = oats.name,
+            grams = 1,
+            kcal = 4, // heavily rounded from 3.72
+            protein = 0.1,
+            carbs = 0.6,
+            fat = 0.1,
+            fiber = 0.1
+        )
+        val updated = NutritionCalculator.recalculateEntry(
+            original = tinyOriginal,
+            linkedProduct = oats,
+            newGrams = 100,
+            newMeal = MealType.MITTAGESSEN
+        )
+        assertEquals(MealType.MITTAGESSEN.id, updated.meal)
+        assertEquals(100, updated.grams)
+        // Exact product value (372), NOT drifted 400!
+        assertEquals(372, updated.kcal)
+        assertEquals(13.5, updated.protein, 0.05)
+    }
+
+    @Test
+    fun `includeActivityInRing adjusts effectiveKcalTarget and remainingKcal`() {
+        val goals = DailyGoals(kcalTarget = 2000)
+        val entries = listOf(
+            DiaryEntry(
+                id = "e1",
+                dateKey = "2026-12-19",
+                meal = MealType.MITTAGESSEN.id,
+                name = "Pasta",
+                grams = 300,
+                kcal = 800,
+                protein = 25.0,
+                carbs = 120.0,
+                fat = 20.0,
+                fiber = 5.0
+            )
+        )
+        val activities = listOf(
+            ActivityEntry(
+                id = "a1",
+                dateKey = "2026-12-19",
+                name = "Laufen",
+                category = "laufen",
+                durationMin = 40,
+                kcalBurned = 400
+            )
+        )
+        val excluded = NutritionCalculator.computeDailySummary("2026-12-19", entries, activities, goals, includeActivityInRing = false)
+        assertEquals(2000, excluded.effectiveKcalTarget)
+        assertEquals(1200, excluded.remainingKcal)
+        assertFalse(excluded.includesActivityInRing)
+
+        val included = NutritionCalculator.computeDailySummary("2026-12-19", entries, activities, goals, includeActivityInRing = true)
+        assertEquals(2400, included.effectiveKcalTarget)
+        assertEquals(1600, included.remainingKcal)
+        assertTrue(included.includesActivityInRing)
+    }
+
+    @Test
+    fun `computeSevenDayAnalytics returns 7 ordered calorie points with today last`() {
+        val today = "2026-12-19"
+        val entries = listOf(
+            DiaryEntry("e1", today, MealType.FRUEHSTUECK.id, null, "Brot", grams = 100, kcal = 300, protein = 10.0, carbs = 50.0, fat = 4.0, fiber = 6.0),
+            DiaryEntry("e2", "2026-12-17", MealType.MITTAGESSEN.id, null, "Reis", grams = 200, kcal = 500, protein = 12.0, carbs = 90.0, fat = 2.0, fiber = 2.0)
+        )
+        val analytics = NutritionCalculator.computeSevenDayAnalytics(
+            todayKey = today,
+            entries = entries,
+            activities = emptyList(),
+            measurements = emptyList(),
+            goals = DailyGoals(kcalTarget = 2000)
+        )
+        assertEquals(7, analytics.dailyCaloriePoints.size)
+        assertEquals("2026-12-13", analytics.dailyCaloriePoints.first().dateKey)
+        assertEquals(today, analytics.dailyCaloriePoints.last().dateKey)
+        assertTrue(analytics.dailyCaloriePoints.last().isToday)
+        assertEquals(300, analytics.dailyCaloriePoints.last().kcal)
+        assertEquals(500, analytics.dailyCaloriePoints[4].kcal)
+    }
+
+    @Test
+    fun `rankProducts respects FoodFilterMode`() {
+        val fav = FoodProduct("p1", "Apfel", kcalPer100g = 52.0, proteinPer100g = 0.3, carbsPer100g = 11.0, fatPer100g = 0.2, fiberPer100g = 2.0, defaultServingG = 150, isFavorite = true, isCustom = false)
+        val custom = FoodProduct("p2", "Mein Shake", kcalPer100g = 120.0, proteinPer100g = 20.0, carbsPer100g = 6.0, fatPer100g = 2.0, fiberPer100g = 1.0, defaultServingG = 300, isFavorite = false, isCustom = true)
+        val plain = FoodProduct("p3", "Wasser", kcalPer100g = 0.0, proteinPer100g = 0.0, carbsPer100g = 0.0, fatPer100g = 0.0, fiberPer100g = 0.0, defaultServingG = 250, isFavorite = false, isCustom = false)
+        val entries = listOf(
+            DiaryEntry("e1", "2026-12-19", MealType.SNACKS.id, plain.id, plain.name, grams = 250, kcal = 0, protein = 0.0, carbs = 0.0, fat = 0.0, fiber = 0.0)
+        )
+        val list = listOf(fav, custom, plain)
+
+        assertEquals(listOf("p1"), NutritionCalculator.rankProducts(list, entries, "", FoodFilterMode.FAVORITEN).map { it.id })
+        assertEquals(listOf("p2"), NutritionCalculator.rankProducts(list, entries, "", FoodFilterMode.EIGENE).map { it.id })
+        assertEquals(listOf("p3"), NutritionCalculator.rankProducts(list, entries, "", FoodFilterMode.ZULETZT).map { it.id })
+    }
+
+    @Test
+    fun `computeAdaptiveTdee responds to configurable age, activityLevel, and bmrSexOffset`() {
+        val measurements = listOf(BodyMeasurement("m1", "2026-12-19", weightKg = 80.0, heightCm = 180.0))
+        val low = NutritionCalculator.computeAdaptiveTdee(
+            todayKey = "2026-12-19",
+            measurements = measurements,
+            entries = emptyList(),
+            activities = emptyList(),
+            goals = DailyGoals(ageYears = 55, activityLevel = 1.2, bmrSexOffset = -161.0)
+        )
+        val high = NutritionCalculator.computeAdaptiveTdee(
+            todayKey = "2026-12-19",
+            measurements = measurements,
+            entries = emptyList(),
+            activities = emptyList(),
+            goals = DailyGoals(ageYears = 25, activityLevel = 1.75, bmrSexOffset = 5.0)
+        )
+        assertTrue("Expected higher TDEE for younger/more active profile", high.adaptiveTdee > low.adaptiveTdee)
+    }
+}
