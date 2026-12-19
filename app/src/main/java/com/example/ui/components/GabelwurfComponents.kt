@@ -1,16 +1,10 @@
 package com.example.ui.components
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,7 +21,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -43,19 +36,24 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -66,6 +64,8 @@ import androidx.compose.ui.unit.dp
 import com.example.domain.model.DailyGoals
 import com.example.domain.model.DailySummary
 import com.example.domain.util.GermanNumberUtil
+import com.example.ui.theme.AquaCyan
+import com.example.ui.theme.AquaGradients
 import com.example.ui.theme.CalorieGood
 import com.example.ui.theme.MacroCarbs
 import com.example.ui.theme.MacroFat
@@ -98,12 +98,15 @@ fun Tactile3DButton(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val haptic = LocalHapticFeedback.current
+    val lipPressPx = with(LocalDensity.current) { (lipDepth - 0.5.dp).coerceAtLeast(0.dp).toPx() }
 
-    val faceColor = when {
-        !enabled -> Tactile3DPalette.DisabledFace
-        style == Tactile3DButtonStyle.PRIMARY_DARK -> Tactile3DPalette.PrimaryFace
-        style == Tactile3DButtonStyle.SECONDARY_DARK -> Tactile3DPalette.SecondaryFace
-        else -> Tactile3DPalette.DestructiveFace
+    val faceBrush: Brush = remember(enabled, style) {
+        when {
+            !enabled -> SolidColor(Tactile3DPalette.DisabledFace)
+            style == Tactile3DButtonStyle.PRIMARY_DARK -> Tactile3DPalette.PrimaryFaceBrush
+            style == Tactile3DButtonStyle.SECONDARY_DARK -> Tactile3DPalette.SecondaryFaceBrush
+            else -> SolidColor(Tactile3DPalette.DestructiveFace)
+        }
     }
     val lipColor = when {
         !enabled -> Tactile3DPalette.DisabledLip
@@ -125,30 +128,27 @@ fun Tactile3DButton(
     }
 
     val effectivePress = enabled && isPressed
-    val pressOffset by animateDpAsState(
-        targetValue = if (effectivePress) (lipDepth - 0.5.dp).coerceAtLeast(0.dp) else 0.dp,
+    val pressProgress: State<Float> = animateFloatAsState(
+        targetValue = if (effectivePress) 1f else 0f,
         animationSpec = if (reducedMotion) snap() else spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = 950f
         ),
-        label = "TactilePressOffset"
-    )
-    val scale by animateFloatAsState(
-        targetValue = if (effectivePress && !reducedMotion) 0.985f else 1f,
-        animationSpec = if (reducedMotion) snap() else spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = 850f
-        ),
-        label = "TactileScale"
+        label = "TactilePress"
     )
 
-    val shape = RoundedCornerShape(cornerRadius)
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val rimColor = remember(topRimColor) { topRimColor.copy(alpha = 0.7f) }
 
+    // GPU-only graphicsLayer translation & scale: zero layout passes and zero recomposition per frame
     Box(
         modifier = modifier
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                if (!reducedMotion) {
+                    val s = 1f - (pressProgress.value * 0.015f)
+                    scaleX = s
+                    scaleY = s
+                }
             }
             .heightIn(min = minHeight + lipDepth)
             .clickable(
@@ -166,19 +166,19 @@ fun Tactile3DButton(
             modifier = Modifier
                 .matchParentSize()
                 .padding(top = lipDepth)
-                .clip(shape)
-                .background(lipColor)
+                .background(lipColor, shape)
         )
 
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(bottom = lipDepth)
-                .offset(y = pressOffset)
+                .graphicsLayer {
+                    translationY = pressProgress.value * lipPressPx
+                }
                 .heightIn(min = minHeight)
-                .clip(shape)
-                .background(faceColor)
-                .border(width = 1.dp, color = topRimColor.copy(alpha = 0.7f), shape = shape)
+                .background(faceBrush, shape)
+                .border(width = 1.dp, color = rimColor, shape = shape)
                 .padding(contentPadding),
             contentAlignment = Alignment.Center
         ) {
@@ -207,12 +207,6 @@ fun GabelwurfTopHeader(
     streakDays: Int,
     modifier: Modifier = Modifier
 ) {
-    val reducedMotion = LocalReducedMotion.current
-    val animatedStreak by animateIntAsState(
-        targetValue = streakDays,
-        animationSpec = if (reducedMotion) snap() else spring(stiffness = 400f),
-        label = "StreakCount"
-    )
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -221,22 +215,13 @@ fun GabelwurfTopHeader(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            AnimatedContent(
-                targetState = title,
-                transitionSpec = {
-                    if (reducedMotion) fadeIn(snap()) togetherWith fadeOut(snap())
-                    else fadeIn(tween(180)) togetherWith fadeOut(tween(120))
-                },
-                label = "HeaderTitle"
-            ) { targetTitle ->
-                Text(
-                    text = targetTitle,
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineLarge,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
@@ -251,7 +236,13 @@ fun GabelwurfTopHeader(
         Surface(
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surface,
-            modifier = Modifier.testTag("streak_badge")
+            modifier = Modifier
+                .border(
+                    width = 1.dp,
+                    color = AquaCyan.copy(alpha = 0.28f),
+                    shape = CircleShape
+                )
+                .testTag("streak_badge")
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -265,7 +256,7 @@ fun GabelwurfTopHeader(
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
-                    text = if (animatedStreak == 1) "1 Tag" else "$animatedStreak Tage",
+                    text = if (streakDays == 1) "1 Tag" else "$streakDays Tage",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.SemiBold,
@@ -307,10 +298,11 @@ fun GabelwurfCard(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surface
+    val shape = MaterialTheme.shapes.large
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surface, shape)
     ) {
         content()
     }
@@ -324,43 +316,26 @@ fun CalorieHeroCard(
     reducedMotion: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val ringColor = when {
-        summary.isOverTarget -> MaterialTheme.colorScheme.secondary
-        summary.goalProgressRatio >= 0.90f -> CalorieGood
-        else -> MaterialTheme.colorScheme.primary
+    val ringBrush = when {
+        summary.isOverTarget -> AquaGradients.OverRingSweep
+        summary.goalProgressRatio >= 0.90f -> AquaGradients.GoodRingSweep
+        else -> AquaGradients.RingSweep
+    }
+    val glowBrush = AquaGradients.RingGlow
+
+    val motionSpecFloat = remember(reducedMotion) {
+        if (reducedMotion) snap<Float>() else spring(dampingRatio = 0.78f, stiffness = 280f)
     }
 
-    val motionSpecFloat = if (reducedMotion) snap<Float>() else spring(
-        dampingRatio = 0.72f,
-        stiffness = 260f
-    )
-    val motionSpecInt = if (reducedMotion) snap<Int>() else spring(
-        dampingRatio = 0.80f,
-        stiffness = 320f
-    )
-
-    val animatedSweep by animateFloatAsState(
+    // Ring sweep state is read ONLY in Canvas draw phase -> zero CalorieHeroCard recomposition per frame!
+    val sweepState: State<Float> = animateFloatAsState(
         targetValue = (summary.goalProgressRatio.coerceIn(0f, 1.0f) * 360f),
         animationSpec = motionSpecFloat,
         label = "CalorieRingSweep"
     )
-    val animatedCenterKcal by animateIntAsState(
-        targetValue = abs(summary.remainingKcal),
-        animationSpec = motionSpecInt,
-        label = "HeroRemainingKcal"
-    )
-    val animatedTotalKcal by animateIntAsState(
-        targetValue = summary.totalKcal,
-        animationSpec = motionSpecInt,
-        label = "HeroTotalKcal"
-    )
-    val animatedBurnedKcal by animateIntAsState(
-        targetValue = summary.burnedKcal,
-        animationSpec = motionSpecInt,
-        label = "HeroBurnedKcal"
-    )
 
     val trackColor = MaterialTheme.colorScheme.surfaceVariant
+    val remainingAbs = abs(summary.remainingKcal)
 
     GabelwurfCard(modifier = modifier) {
         Column(
@@ -378,34 +353,48 @@ fun CalorieHeroCard(
                 ) {
                     Canvas(modifier = Modifier.size(114.dp)) {
                         val strokePx = 11.dp.toPx()
+                        val glowStrokePx = 17.dp.toPx()
                         val diameter = size.minDimension - strokePx
                         val topLeft = Offset(strokePx / 2f, strokePx / 2f)
+                        val arcSize = Size(diameter, diameter)
+                        val stroke = Stroke(width = strokePx, cap = StrokeCap.Round)
+                        val glowStroke = Stroke(width = glowStrokePx, cap = StrokeCap.Round)
+                        val sweep = sweepState.value
                         drawArc(
                             color = trackColor,
                             startAngle = -90f,
                             sweepAngle = 360f,
                             useCenter = false,
                             topLeft = topLeft,
-                            size = Size(diameter, diameter),
-                            style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                            size = arcSize,
+                            style = stroke
                         )
+                        if (sweep > 1f) {
+                            drawArc(
+                                brush = glowBrush,
+                                startAngle = -90f,
+                                sweepAngle = sweep,
+                                useCenter = false,
+                                topLeft = topLeft,
+                                size = arcSize,
+                                style = glowStroke
+                            )
+                        }
                         drawArc(
-                            color = ringColor,
+                            brush = ringBrush,
                             startAngle = -90f,
-                            sweepAngle = animatedSweep,
+                            sweepAngle = sweep,
                             useCenter = false,
                             topLeft = topLeft,
-                            size = Size(diameter, diameter),
-                            style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                            size = arcSize,
+                            style = stroke
                         )
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = if (summary.isOverTarget) {
-                                "+${GermanNumberUtil.formatInt(animatedCenterKcal)}"
-                            } else {
-                                GermanNumberUtil.formatInt(animatedCenterKcal)
-                            },
+                        AnimatedKcalText(
+                            targetValue = remainingAbs,
+                            prefix = if (summary.isOverTarget) "+" else "",
+                            reducedMotion = reducedMotion,
                             style = MaterialTheme.typography.headlineLarge,
                             color = if (summary.isOverTarget) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface
                         )
@@ -421,7 +410,7 @@ fun CalorieHeroCard(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    HeroStatRow("Aufgenommen", "${GermanNumberUtil.formatInt(animatedTotalKcal)} kcal")
+                    HeroStatRowAnimated("Aufgenommen", summary.totalKcal, reducedMotion)
                     IosHairlineDivider(insetStart = false)
                     HeroStatRow(
                         if (summary.includesActivityInRing && summary.burnedKcal > 0) "Effektives Ziel" else "Richtwert",
@@ -431,7 +420,7 @@ fun CalorieHeroCard(
                         IosHairlineDivider(insetStart = false)
                         HeroStatRow(
                             label = if (summary.includesActivityInRing) "Aktivität (+)" else "Aktivität (info)",
-                            value = "${GermanNumberUtil.formatInt(animatedBurnedKcal)} kcal",
+                            value = "${GermanNumberUtil.formatInt(summary.burnedKcal)} kcal",
                             valueColor = CalorieGood
                         )
                     }
@@ -447,6 +436,7 @@ fun CalorieHeroCard(
                     targetGrams = goals.proteinTarget.toDouble(),
                     percentLabel = if (showMacroPercentages && summary.proteinPercent > 0) "${summary.proteinPercent} %" else null,
                     color = MacroProtein,
+                    brush = AquaGradients.ProteinBar,
                     reducedMotion = reducedMotion
                 )
 
@@ -460,6 +450,7 @@ fun CalorieHeroCard(
                         targetGrams = goals.carbTarget.toDouble(),
                         percentLabel = if (showMacroPercentages && summary.carbsPercent > 0) "${summary.carbsPercent}%" else null,
                         color = MacroCarbs,
+                        brush = AquaGradients.CarbsBar,
                         reducedMotion = reducedMotion,
                         modifier = Modifier.weight(1f)
                     )
@@ -469,6 +460,7 @@ fun CalorieHeroCard(
                         targetGrams = goals.fatTarget.toDouble(),
                         percentLabel = if (showMacroPercentages && summary.fatPercent > 0) "${summary.fatPercent}%" else null,
                         color = MacroFat,
+                        brush = AquaGradients.FatBar,
                         reducedMotion = reducedMotion,
                         modifier = Modifier.weight(1f)
                     )
@@ -478,12 +470,64 @@ fun CalorieHeroCard(
                         targetGrams = goals.fiberTarget.toDouble(),
                         percentLabel = null,
                         color = MacroFiber,
+                        brush = AquaGradients.FiberBar,
                         reducedMotion = reducedMotion,
                         modifier = Modifier.weight(1f)
                     )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun AnimatedKcalText(
+    targetValue: Int,
+    prefix: String = "",
+    suffix: String = "",
+    reducedMotion: Boolean,
+    style: androidx.compose.ui.text.TextStyle,
+    color: Color
+) {
+    val animated by animateIntAsState(
+        targetValue = targetValue,
+        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.85f, stiffness = 360f),
+        label = "HeroKcalLeaf"
+    )
+    Text(
+        text = "$prefix${GermanNumberUtil.formatInt(animated)}$suffix",
+        style = style,
+        color = color,
+        maxLines = 1
+    )
+}
+
+@Composable
+private fun HeroStatRowAnimated(
+    label: String,
+    kcal: Int,
+    reducedMotion: Boolean
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(end = 6.dp)
+        )
+        AnimatedKcalText(
+            targetValue = kcal,
+            suffix = " kcal",
+            reducedMotion = reducedMotion,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface
+        )
     }
 }
 
@@ -522,19 +566,20 @@ private fun MacroProgressBar(
     targetGrams: Double,
     percentLabel: String?,
     color: Color,
+    brush: Brush,
     reducedMotion: Boolean
 ) {
     val rawProgress = if (targetGrams > 0) (grams / targetGrams).toFloat().coerceIn(0f, 1f) else 0f
-    val animatedProgress by animateFloatAsState(
+    // Read strictly in drawBehind -> zero layout passes & zero recomposition per frame!
+    val progressState: State<Float> = animateFloatAsState(
         targetValue = rawProgress,
-        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.78f, stiffness = 280f),
+        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.8f, stiffness = 300f),
         label = "MacroProgress"
     )
-    val animatedGrams by animateFloatAsState(
-        targetValue = grams.toFloat(),
-        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.82f, stiffness = 320f),
-        label = "MacroGrams"
-    )
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+    val gramsText = remember(grams, targetGrams) {
+        "${GermanNumberUtil.formatOneDecimal(grams)} / ${GermanNumberUtil.formatOneDecimal(targetGrams)} g"
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(
@@ -546,8 +591,7 @@ private fun MacroProgressBar(
                 Box(
                     modifier = Modifier
                         .size(7.dp)
-                        .clip(CircleShape)
-                        .background(color)
+                        .background(color, CircleShape)
                 )
                 Text(text = label, style = MaterialTheme.typography.labelLarge)
                 if (percentLabel != null) {
@@ -559,26 +603,24 @@ private fun MacroProgressBar(
                 }
             }
             Text(
-                text = "${GermanNumberUtil.formatOneDecimal(animatedGrams.toDouble())} / ${GermanNumberUtil.formatOneDecimal(targetGrams)} g",
+                text = gramsText,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        Box(
+        Spacer(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(7.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(animatedProgress)
-                    .height(7.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(color)
-            )
-        }
+                .drawBehind {
+                    val radius = CornerRadius(size.height / 2f, size.height / 2f)
+                    drawRoundRect(color = trackColor, cornerRadius = radius)
+                    val w = (size.width * progressState.value).coerceAtLeast(0f)
+                    if (w > 0f) {
+                        drawRoundRect(brush = brush, size = Size(w, size.height), cornerRadius = radius)
+                    }
+                }
+        )
     }
 }
 
@@ -589,80 +631,76 @@ private fun MacroMiniStat(
     targetGrams: Double,
     percentLabel: String?,
     color: Color,
+    brush: Brush,
     reducedMotion: Boolean,
     modifier: Modifier = Modifier
 ) {
     val rawProgress = if (targetGrams > 0) (grams / targetGrams).toFloat().coerceIn(0f, 1f) else 0f
-    val animatedProgress by animateFloatAsState(
+    val progressState: State<Float> = animateFloatAsState(
         targetValue = rawProgress,
-        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.78f, stiffness = 280f),
+        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.8f, stiffness = 300f),
         label = "MiniMacroProgress"
     )
-    val animatedGrams by animateFloatAsState(
-        targetValue = grams.toFloat(),
-        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.82f, stiffness = 320f),
-        label = "MiniMacroGrams"
-    )
-    Surface(
-        modifier = modifier,
-        shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+    val trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+    val bgColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+    val valueText = remember(grams, percentLabel) {
+        if (percentLabel != null) "${GermanNumberUtil.formatOneDecimal(grams)} g · $percentLabel"
+        else "${GermanNumberUtil.formatOneDecimal(grams)} g"
+    }
+    val targetText = remember(targetGrams) {
+        if (targetGrams > 0) "Ziel ${GermanNumberUtil.formatOneDecimal(targetGrams)} g" else null
+    }
+
+    Column(
+        modifier = modifier
+            .background(bgColor, MaterialTheme.shapes.small)
+            .padding(horizontal = 9.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(color)
-                )
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .background(color, CircleShape)
+            )
             Text(
-                text = buildString {
-                    append("${GermanNumberUtil.formatOneDecimal(animatedGrams.toDouble())} g")
-                    if (percentLabel != null) append(" · $percentLabel")
-                },
-                style = MaterialTheme.typography.titleSmall,
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(animatedProgress)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(color)
-                )
-            }
-            if (targetGrams > 0) {
-                Text(
-                    text = "Ziel ${GermanNumberUtil.formatOneDecimal(targetGrams)} g",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+        }
+        Text(
+            text = valueText,
+            style = MaterialTheme.typography.titleSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .drawBehind {
+                    val radius = CornerRadius(size.height / 2f, size.height / 2f)
+                    drawRoundRect(color = trackColor, cornerRadius = radius)
+                    val w = (size.width * progressState.value).coerceAtLeast(0f)
+                    if (w > 0f) {
+                        drawRoundRect(brush = brush, size = Size(w, size.height), cornerRadius = radius)
+                    }
+                }
+        )
+        if (targetText != null) {
+            Text(
+                text = targetText,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

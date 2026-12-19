@@ -1,18 +1,22 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -23,6 +27,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
@@ -46,20 +52,30 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import kotlinx.coroutines.launch
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -77,6 +93,8 @@ import com.example.ui.components.LocalReducedMotion
 import com.example.ui.components.Tactile3DButton
 import com.example.ui.components.Tactile3DButtonStyle
 import com.example.ui.state.GabelwurfUiState
+import com.example.ui.theme.AquaGradients
+import com.example.ui.theme.AquaOnAccent
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -86,6 +104,7 @@ fun DiaryScreen(
     onSelectDate: (String) -> Unit,
     onOpenFoodModal: (MealType) -> Unit,
     onOpenEditEntry: (DiaryEntry) -> Unit,
+    onDeleteEntry: (String) -> Unit,
     onShareMeal: (MealType) -> Unit,
     onCopyMealFromYesterday: (MealType) -> Unit,
     onCopyMealToToday: (MealType) -> Unit,
@@ -93,14 +112,22 @@ fun DiaryScreen(
     onEditActivity: (ActivityEntry) -> Unit,
     onDeleteActivity: (String) -> Unit,
     onCreateDemoWeek: () -> Unit,
+    listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
     var showDatePicker by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) focusManager.clearFocus()
+    }
 
     val dayActivities = remember(state.activities, state.selectedDateKey) {
         state.activities.filter { it.dateKey == state.selectedDateKey }
     }
-    val hasAnyContentForDay = state.dailySummary.mealSummaries.values.any { it.entries.isNotEmpty() } || dayActivities.isNotEmpty()
+    val hasAnyContentForDay = remember(state.dailySummary, dayActivities) {
+        state.dailySummary.mealSummaries.values.any { it.entries.isNotEmpty() } || dayActivities.isNotEmpty()
+    }
     val isToday = state.selectedDateKey == state.todayKey
     val reducedMotion = LocalReducedMotion.current
     val yesterdayKey = remember(state.selectedDateKey) { DateUtil.shiftKey(state.selectedDateKey, -1) }
@@ -109,11 +136,12 @@ fun DiaryScreen(
     }
 
     LazyColumn(
+        state = listState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item(key = "date_selector") {
+        item(key = "date_selector", contentType = "date") {
             DateSelectorBar(
                 selectedDateKey = state.selectedDateKey,
                 todayKey = state.todayKey,
@@ -125,7 +153,7 @@ fun DiaryScreen(
             )
         }
 
-        item(key = "hero") {
+        item(key = "hero", contentType = "hero") {
             CalorieHeroCard(
                 summary = state.dailySummary,
                 goals = state.goals,
@@ -135,7 +163,7 @@ fun DiaryScreen(
         }
 
         if (!hasAnyContentForDay) {
-            item(key = "empty_state") {
+            item(key = "empty_state", contentType = "empty") {
                 EmptyDiaryCard(
                     hasAnyDataAnywhere = state.entries.isNotEmpty(),
                     suggestedMeal = state.detectedMealForNow,
@@ -152,16 +180,16 @@ fun DiaryScreen(
                 ?: MealSummary(mealType, emptyList(), 0, 0.0, 0.0, 0.0, 0.0)
             val canCopyFromYesterday = mealSummary.entries.isEmpty() && mealType in yesterdayMealsWithEntries
             val canCopyToToday = mealSummary.entries.isNotEmpty() && !isToday
-            item(key = "meal_${mealType.id}") {
+            item(key = "meal_${mealType.id}", contentType = "meal") {
                 MealSectionCard(
                     summary = mealSummary,
                     isCurrentTimeMeal = isToday && state.detectedMealForNow == mealType,
                     compactMode = state.preferences.compactDiary,
-                    reducedMotion = reducedMotion,
                     canCopyFromYesterday = canCopyFromYesterday,
                     canCopyToToday = canCopyToToday,
                     onAddClick = { onOpenFoodModal(mealType) },
                     onEntryClick = onOpenEditEntry,
+                    onDeleteEntry = onDeleteEntry,
                     onShareClick = { onShareMeal(mealType) },
                     onCopyFromYesterday = { onCopyMealFromYesterday(mealType) },
                     onCopyToToday = { onCopyMealToToday(mealType) }
@@ -169,12 +197,11 @@ fun DiaryScreen(
             }
         }
 
-        item(key = "activities") {
+        item(key = "activities", contentType = "activities") {
             ActivitiesSectionCard(
                 activities = dayActivities,
                 burnedTotal = state.dailySummary.burnedKcal,
                 includeActivityInRing = state.preferences.includeActivityInRing,
-                reducedMotion = reducedMotion,
                 onAddActivity = onOpenAddActivity,
                 onEditActivity = onEditActivity,
                 onDeleteActivity = onDeleteActivity
@@ -218,24 +245,57 @@ private fun DateSelectorBar(
     onJumpToday: () -> Unit
 ) {
     val isToday = selectedDateKey == todayKey
-    val swipeThresholdPx = with(LocalDensity.current) { 56.dp.toPx() }
-    var dragAccumulator by remember { mutableFloatStateOf(0f) }
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val swipeThresholdPx = with(density) { 56.dp.toPx() }
+    val maxElasticPx = with(density) { 26.dp.toPx() }
+    val dragOffsetPx = remember { Animatable(0f) }
 
     GabelwurfCard(
-        modifier = Modifier.pointerInput(selectedDateKey) {
-            detectHorizontalDragGestures(
-                onDragStart = { dragAccumulator = 0f },
-                onHorizontalDrag = { _, dragAmount -> dragAccumulator += dragAmount },
-                onDragEnd = {
-                    when {
-                        dragAccumulator > swipeThresholdPx -> onPrevious()
-                        dragAccumulator < -swipeThresholdPx -> onNext()
+        modifier = Modifier
+            .graphicsLayer {
+                if (!reducedMotion) translationX = dragOffsetPx.value
+            }
+            .pointerInput(selectedDateKey, swipeThresholdPx, reducedMotion) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    var totalDragX = 0f
+                    var crossedThreshold = false
+                    val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
+                        change.consume()
+                        totalDragX += over
                     }
-                    dragAccumulator = 0f
-                },
-                onDragCancel = { dragAccumulator = 0f }
-            )
-        }
+                    if (drag != null) {
+                        val finished = horizontalDrag(drag.id) { change ->
+                            totalDragX += change.positionChange().x
+                            change.consume()
+                            val nowCrossed = kotlin.math.abs(totalDragX) > swipeThresholdPx
+                            if (nowCrossed && !crossedThreshold) {
+                                crossedThreshold = true
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            if (!reducedMotion) {
+                                val visual = (totalDragX * 0.35f).coerceIn(-maxElasticPx, maxElasticPx)
+                                scope.launch { dragOffsetPx.snapTo(visual) }
+                            }
+                        }
+                        if (finished) {
+                            when {
+                                totalDragX > swipeThresholdPx -> onPrevious()
+                                totalDragX < -swipeThresholdPx -> onNext()
+                            }
+                        }
+                        scope.launch {
+                            if (reducedMotion) dragOffsetPx.snapTo(0f)
+                            else dragOffsetPx.animateTo(
+                                0f,
+                                spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 700f)
+                            )
+                        }
+                    }
+                }
+            }
     ) {
         Row(
             modifier = Modifier
@@ -245,7 +305,10 @@ private fun DateSelectorBar(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             IconButton(
-                onClick = onPrevious,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onPrevious()
+                },
                 modifier = Modifier.testTag("date_prev_button")
             ) {
                 Icon(
@@ -300,12 +363,18 @@ private fun DateSelectorBar(
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (!isToday) {
-                    TextButton(onClick = onJumpToday) {
+                    TextButton(onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onJumpToday()
+                    }) {
                         Text("Heute", maxLines = 1, softWrap = false)
                     }
                 }
                 IconButton(
-                    onClick = onNext,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onNext()
+                    },
                     modifier = Modifier.testTag("date_next_button")
                 ) {
                     Icon(
@@ -388,29 +457,22 @@ private fun MealSectionCard(
     summary: MealSummary,
     isCurrentTimeMeal: Boolean,
     compactMode: Boolean,
-    reducedMotion: Boolean,
     canCopyFromYesterday: Boolean,
     canCopyToToday: Boolean,
     onAddClick: () -> Unit,
     onEntryClick: (DiaryEntry) -> Unit,
+    onDeleteEntry: (String) -> Unit,
     onShareClick: () -> Unit,
     onCopyFromYesterday: () -> Unit,
     onCopyToToday: () -> Unit
 ) {
-    val animatedKcal by animateIntAsState(
-        targetValue = summary.kcal,
-        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.8f, stiffness = 360f),
-        label = "MealKcal_${summary.mealType.id}"
-    )
+    val haptic = LocalHapticFeedback.current
+    val mealSummarySubtitle = remember(summary.entries.isEmpty(), summary.kcal, summary.protein) {
+        if (summary.entries.isEmpty()) "Noch keine Einträge"
+        else "${GermanNumberUtil.formatInt(summary.kcal)} kcal · P ${GermanNumberUtil.formatOneDecimal(summary.protein)} g"
+    }
 
-    GabelwurfCard(
-        modifier = if (reducedMotion) Modifier else Modifier.animateContentSize(
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioLowBouncy,
-                stiffness = Spring.StiffnessMediumLow
-            )
-        )
-    ) {
+    GabelwurfCard {
         Column(modifier = Modifier.padding(vertical = 8.dp)) {
             Row(
                 modifier = Modifier
@@ -429,23 +491,22 @@ private fun MealSectionCard(
                             style = MaterialTheme.typography.titleMedium
                         )
                         if (isCurrentTimeMeal) {
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer
+                            Box(
+                                modifier = Modifier
+                                    .background(AquaGradients.HorizontalAccent, RoundedCornerShape(6.dp))
                             ) {
                                 Text(
                                     text = "Jetzt",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    color = AquaOnAccent,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                 )
                             }
                         }
                     }
                     Text(
-                        text = if (summary.entries.isEmpty()) "Noch keine Einträge"
-                        else "${GermanNumberUtil.formatInt(animatedKcal)} kcal · P ${GermanNumberUtil.formatOneDecimal(summary.protein)} g",
+                        text = mealSummarySubtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -510,12 +571,47 @@ private fun MealSectionCard(
             if (summary.entries.isNotEmpty()) {
                 Spacer(Modifier.height(4.dp))
                 summary.entries.forEach { entry ->
-                    IosHairlineDivider()
-                    DiaryEntryRow(
-                        entry = entry,
-                        compactMode = compactMode,
-                        onClick = { onEntryClick(entry) }
-                    )
+                    androidx.compose.runtime.key(entry.id) {
+                        IosHairlineDivider()
+                        val dismissState = rememberSwipeToDismissBoxState(
+                            positionalThreshold = { totalDistance -> totalDistance * 0.45f },
+                            confirmValueChange = { value ->
+                                if (value == SwipeToDismissBoxValue.EndToStart) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onDeleteEntry(entry.id)
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                        )
+                        SwipeToDismissBox(
+                            state = dismissState,
+                            enableDismissFromStartToEnd = false,
+                            enableDismissFromEndToStart = true,
+                            backgroundContent = {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(MaterialTheme.colorScheme.error.copy(alpha = 0.9f))
+                                        .padding(horizontal = 20.dp),
+                                    contentAlignment = Alignment.CenterEnd
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.DeleteOutline,
+                                        contentDescription = "Eintrag löschen",
+                                        tint = MaterialTheme.colorScheme.onError
+                                    )
+                                }
+                            }
+                        ) {
+                            DiaryEntryRow(
+                                entry = entry,
+                                compactMode = compactMode,
+                                onClick = { onEntryClick(entry) }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -531,6 +627,7 @@ private fun DiaryEntryRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surface)
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = if (compactMode) 10.dp else 11.dp)
             .testTag("diary_entry_${entry.id}"),
@@ -546,11 +643,13 @@ private fun DiaryEntryRow(
                 overflow = TextOverflow.Ellipsis
             )
             if (!compactMode) {
-                val subtitle = buildString {
-                    if (!entry.isQuickAdd) append("${entry.grams} g · ")
-                    append("P ${GermanNumberUtil.formatOneDecimal(entry.protein)}g")
-                    append(" · KH ${GermanNumberUtil.formatOneDecimal(entry.carbs)}g")
-                    append(" · F ${GermanNumberUtil.formatOneDecimal(entry.fat)}g")
+                val subtitle = remember(entry.isQuickAdd, entry.grams, entry.protein, entry.carbs, entry.fat) {
+                    buildString {
+                        if (!entry.isQuickAdd) append("${entry.grams} g · ")
+                        append("P ${GermanNumberUtil.formatOneDecimal(entry.protein)}g")
+                        append(" · KH ${GermanNumberUtil.formatOneDecimal(entry.carbs)}g")
+                        append(" · F ${GermanNumberUtil.formatOneDecimal(entry.fat)}g")
+                    }
                 }
                 Text(
                     text = subtitle,
@@ -562,9 +661,10 @@ private fun DiaryEntryRow(
             }
         }
 
+        val kcalLabel = remember(entry.kcal) { "${GermanNumberUtil.formatInt(entry.kcal)} kcal" }
         Column(horizontalAlignment = Alignment.End) {
             Text(
-                text = "${GermanNumberUtil.formatInt(entry.kcal)} kcal",
+                text = kcalLabel,
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -584,16 +684,11 @@ private fun ActivitiesSectionCard(
     activities: List<ActivityEntry>,
     burnedTotal: Int,
     includeActivityInRing: Boolean,
-    reducedMotion: Boolean,
     onAddActivity: () -> Unit,
     onEditActivity: (ActivityEntry) -> Unit,
     onDeleteActivity: (String) -> Unit
 ) {
-    GabelwurfCard(
-        modifier = if (reducedMotion) Modifier else Modifier.animateContentSize(
-            animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f)
-        )
-    ) {
+    GabelwurfCard {
         Column(modifier = Modifier.padding(vertical = 8.dp)) {
             Row(
                 modifier = Modifier

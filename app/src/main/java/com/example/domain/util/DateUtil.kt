@@ -2,72 +2,70 @@ package com.example.domain.util
 
 import com.example.domain.model.MealType
 import java.text.NumberFormat
-import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
-import java.util.TimeZone
 
+/**
+ * High-performance date utility using pure integer Gregorian epoch-day math
+ * (Howard Hinnant's algorithm). Zero SimpleDateFormat/Calendar allocations
+ * in hot paths, 100% thread-safe, and DST/timezone-bug proof.
+ */
 object DateUtil {
-    private val utcZone: TimeZone = TimeZone.getTimeZone("UTC")
+    private const val MILLIS_PER_DAY = 86_400_000L
+    private val WEEKDAYS_DE = arrayOf("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
+    private val MONTHS_SHORT_DE = arrayOf(
+        "Jan.", "Feb.", "März", "Apr.", "Mai", "Juni",
+        "Juli", "Aug.", "Sep.", "Okt.", "Nov.", "Dez."
+    )
 
-    private val isoFormat: ThreadLocal<SimpleDateFormat> = ThreadLocal.withInitial {
-        SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }
+    fun todayKey(): String {
+        val cal = Calendar.getInstance()
+        return formatYmd(
+            cal.get(Calendar.YEAR),
+            cal.get(Calendar.MONTH) + 1,
+            cal.get(Calendar.DAY_OF_MONTH)
+        )
     }
-    private val isoUtcFormat: ThreadLocal<SimpleDateFormat> = ThreadLocal.withInitial {
-        SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
-            isLenient = false
-            timeZone = utcZone
-        }
-    }
-    private val displayDeFormat: ThreadLocal<SimpleDateFormat> = ThreadLocal.withInitial {
-        SimpleDateFormat("EE, dd. MMM yyyy", Locale.GERMANY)
-    }
-    private val shortDeFormat: ThreadLocal<SimpleDateFormat> = ThreadLocal.withInitial {
-        SimpleDateFormat("dd.MM.", Locale.GERMANY)
-    }
-    private val weekdayShortDeFormat: ThreadLocal<SimpleDateFormat> = ThreadLocal.withInitial {
-        SimpleDateFormat("EE", Locale.GERMANY)
-    }
-
-    fun todayKey(): String = formatCalendar(Calendar.getInstance())
 
     fun daysAgoKey(daysAgo: Int): String = shiftKey(todayKey(), -daysAgo)
 
     fun shiftKey(dateKey: String, deltaDays: Int): String {
-        val cal = parseCalendar(dateKey) ?: Calendar.getInstance()
-        cal.add(Calendar.DAY_OF_YEAR, deltaDays)
-        return formatCalendar(cal)
+        val epochDay = parseEpochDay(dateKey) ?: todayEpochDay()
+        return epochDayToKey(epochDay + deltaDays.toLong())
     }
 
     fun daysBetween(startKey: String, endKey: String): Int {
-        val start = parseCalendar(startKey) ?: return 0
-        val end = parseCalendar(endKey) ?: return 0
-        return ((end.timeInMillis - start.timeInMillis) / 86_400_000L).toInt()
+        val start = parseEpochDay(startKey) ?: return 0
+        val end = parseEpochDay(endKey) ?: return 0
+        return (end - start).toInt()
     }
 
     fun formatDisplayLabelDe(dateKey: String): String {
-        val today = todayKey()
-        val yesterday = shiftKey(today, -1)
-        val tomorrow = shiftKey(today, 1)
-        return when (dateKey) {
-            today -> "Heute"
-            yesterday -> "Gestern"
-            tomorrow -> "Morgen"
+        val today = todayEpochDay()
+        val target = parseEpochDay(dateKey) ?: return dateKey
+        return when (target - today) {
+            0L -> "Heute"
+            -1L -> "Gestern"
+            1L -> "Morgen"
             else -> {
-                val cal = parseCalendar(dateKey) ?: return dateKey
-                displayDeFormat.get()?.format(cal.time) ?: dateKey
+                val (y, m, d) = epochDayToYmd(target)
+                val dow = dayOfWeekIndex(target)
+                val dayStr = if (d < 10) "0$d" else "$d"
+                "${WEEKDAYS_DE[dow]}, $dayStr. ${MONTHS_SHORT_DE[m - 1]} $y"
             }
         }
     }
 
     fun formatShortDe(dateKey: String): String {
-        val cal = parseCalendar(dateKey) ?: return dateKey
-        return shortDeFormat.get()?.format(cal.time) ?: dateKey
+        if (dateKey.length == 10 && dateKey[4] == '-' && dateKey[7] == '-') {
+            return "${dateKey[8]}${dateKey[9]}.${dateKey[5]}${dateKey[6]}."
+        }
+        return dateKey
     }
 
     fun formatWeekdayShortDe(dateKey: String): String {
-        val cal = parseCalendar(dateKey) ?: return dateKey
-        return weekdayShortDeFormat.get()?.format(cal.time)?.replace(".", "")?.take(2) ?: dateKey
+        val epochDay = parseEpochDay(dateKey) ?: return dateKey
+        return WEEKDAYS_DE[dayOfWeekIndex(epochDay)]
     }
 
     /**
@@ -75,43 +73,19 @@ object DateUtil {
      * avoiding +/- 1 day shifts across timezones.
      */
     fun dateKeyToEpochMillis(dateKey: String): Long {
-        val parsed = runCatching { isoUtcFormat.get()?.parse(dateKey) }.getOrNull()
-        if (parsed != null) return parsed.time
-        val nowLocal = Calendar.getInstance()
-        return Calendar.getInstance(utcZone).apply {
-            set(
-                nowLocal.get(Calendar.YEAR),
-                nowLocal.get(Calendar.MONTH),
-                nowLocal.get(Calendar.DAY_OF_MONTH),
-                0, 0, 0
-            )
-            set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
+        val epochDay = parseEpochDay(dateKey) ?: todayEpochDay()
+        return epochDay * MILLIS_PER_DAY
     }
 
     /**
      * Converts Material3 DatePicker UTC midnight epoch millis back to YYYY-MM-DD without timezone drift.
      */
     fun epochMillisToDateKey(millis: Long): String {
-        val cal = Calendar.getInstance(utcZone).apply { timeInMillis = millis }
-        return isoUtcFormat.get()?.format(cal.time) ?: "1970-01-01"
+        val epochDay = Math.floorDiv(millis, MILLIS_PER_DAY)
+        return epochDayToKey(epochDay)
     }
 
-    fun isValidDateKey(dateKey: String): Boolean = parseCalendar(dateKey) != null
-
-    fun parseCalendar(dateKey: String): Calendar? {
-        if (!DATE_KEY_REGEX.matches(dateKey)) return null
-        return runCatching {
-            val date = isoFormat.get()?.parse(dateKey) ?: return null
-            Calendar.getInstance().apply {
-                time = date
-                set(Calendar.HOUR_OF_DAY, 12)
-                set(Calendar.MINUTE, 0)
-                set(Calendar.SECOND, 0)
-                set(Calendar.MILLISECOND, 0)
-            }
-        }.getOrNull()
-    }
+    fun isValidDateKey(dateKey: String): Boolean = parseEpochDay(dateKey) != null
 
     fun currentHourOfDay(): Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
 
@@ -134,13 +108,103 @@ object DateUtil {
     fun resolveMealMode(mode: String, hourOfDay: Int = currentHourOfDay()): MealType =
         if (mode == MealType.AUTO_MODE) detectMealForHour(hourOfDay) else MealType.fromId(mode)
 
-    private fun formatCalendar(cal: Calendar): String =
-        isoFormat.get()?.format(cal.time) ?: "1970-01-01"
+    private fun todayEpochDay(): Long {
+        val cal = Calendar.getInstance()
+        return ymdToEpochDay(
+            cal.get(Calendar.YEAR),
+            cal.get(Calendar.MONTH) + 1,
+            cal.get(Calendar.DAY_OF_MONTH)
+        )
+    }
 
-    private val DATE_KEY_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}$")
+    private fun parseEpochDay(dateKey: String): Long? {
+        if (dateKey.length != 10 || dateKey[4] != '-' || dateKey[7] != '-') return null
+        val y = parseFixedDigits(dateKey, 0, 4) ?: return null
+        val m = parseFixedDigits(dateKey, 5, 2) ?: return null
+        val d = parseFixedDigits(dateKey, 8, 2) ?: return null
+        if (y !in 1900..2200 || m !in 1..12 || d < 1) return null
+        val maxDay = daysInMonth(y, m)
+        if (d > maxDay) return null
+        return ymdToEpochDay(y, m, d)
+    }
+
+    private fun parseFixedDigits(s: String, start: Int, len: Int): Int? {
+        var acc = 0
+        for (i in start until start + len) {
+            val c = s[i]
+            if (c !in '0'..'9') return null
+            acc = acc * 10 + (c - '0')
+        }
+        return acc
+    }
+
+    private fun isLeapYear(y: Int): Boolean =
+        (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0)
+
+    private fun daysInMonth(y: Int, m: Int): Int = when (m) {
+        1, 3, 5, 7, 8, 10, 12 -> 31
+        4, 6, 9, 11 -> 30
+        2 -> if (isLeapYear(y)) 29 else 28
+        else -> 0
+    }
+
+    // Howard Hinnant: civil date (year, month 1..12, day 1..31) -> days since 1970-01-01
+    private fun ymdToEpochDay(year: Int, month: Int, day: Int): Long {
+        val y = year.toLong() - if (month <= 2) 1L else 0L
+        val era = (if (y >= 0L) y else y - 399L) / 400L
+        val yoe = y - era * 400L
+        val m = month.toLong()
+        val doy = (153L * (m + if (m > 2L) -3L else 9L) + 2L) / 5L + day.toLong() - 1L
+        val doe = yoe * 365L + yoe / 4L - yoe / 100L + doy
+        return era * 146097L + doe - 719468L
+    }
+
+    // Howard Hinnant: days since 1970-01-01 -> Triple(year, month 1..12, day 1..31)
+    private fun epochDayToYmd(epochDay: Long): Triple<Int, Int, Int> {
+        val z = epochDay + 719468L
+        val era = (if (z >= 0L) z else z - 146096L) / 146097L
+        val doe = z - era * 146097L
+        val yoe = (doe - doe / 1460L + doe / 36524L - doe / 146096L) / 365L
+        var y = yoe + era * 400L
+        val doy = doe - (365L * yoe + yoe / 4L - yoe / 100L)
+        val mp = (5L * doy + 2L) / 153L
+        val d = doy - (153L * mp + 2L) / 5L + 1L
+        val m = mp + if (mp < 10L) 3L else -9L
+        if (m <= 2L) y += 1L
+        return Triple(y.toInt(), m.toInt(), d.toInt())
+    }
+
+    private fun epochDayToKey(epochDay: Long): String {
+        val (y, m, d) = epochDayToYmd(epochDay)
+        return formatYmd(y, m, d)
+    }
+
+    private fun formatYmd(y: Int, m: Int, d: Int): String = buildString(10) {
+        append(y)
+        append('-')
+        if (m < 10) append('0')
+        append(m)
+        append('-')
+        if (d < 10) append('0')
+        append(d)
+    }
+
+    // 1970-01-01 was Thursday (index 3 when Monday = 0..Sunday = 6)
+    private fun dayOfWeekIndex(epochDay: Long): Int =
+        Math.floorMod(epochDay + 3L, 7L).toInt()
 }
 
 object GermanNumberUtil {
+    private val oneDecimalFormat: ThreadLocal<NumberFormat> = ThreadLocal.withInitial {
+        NumberFormat.getNumberInstance(Locale.GERMANY).apply {
+            minimumFractionDigits = 0
+            maximumFractionDigits = 1
+        }
+    }
+    private val integerFormat: ThreadLocal<NumberFormat> = ThreadLocal.withInitial {
+        NumberFormat.getIntegerInstance(Locale.GERMANY)
+    }
+
     fun parseDecimal(input: String): Double? {
         val normalized = input.trim().replace(" ", "").replace(',', '.')
         return normalized.toDoubleOrNull()?.takeIf { it.isFinite() }
@@ -148,13 +212,10 @@ object GermanNumberUtil {
 
     fun formatOneDecimal(value: Double): String {
         val safe = if (value.isFinite()) value else 0.0
-        val nf = NumberFormat.getNumberInstance(Locale.GERMANY).apply {
-            minimumFractionDigits = 0
-            maximumFractionDigits = 1
-        }
-        return nf.format(safe)
+        return oneDecimalFormat.get()?.format(safe) ?: "0"
     }
 
     fun formatInt(value: Int): String =
-        NumberFormat.getIntegerInstance(Locale.GERMANY).format(value)
+        if (value in -999..999) value.toString()
+        else integerFormat.get()?.format(value) ?: value.toString()
 }

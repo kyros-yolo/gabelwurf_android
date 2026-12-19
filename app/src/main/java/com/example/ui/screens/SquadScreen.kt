@@ -2,10 +2,8 @@ package com.example.ui.screens
 
 import android.content.ClipData
 import android.content.Intent
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,6 +15,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Celebration
 import androidx.compose.material.icons.filled.ContentCopy
@@ -34,7 +34,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -42,9 +41,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,7 +62,6 @@ import com.example.ui.components.Tactile3DButton
 import com.example.ui.components.Tactile3DButtonStyle
 import com.example.ui.state.GabelwurfUiState
 import com.example.ui.theme.CheerCoral
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -71,11 +72,18 @@ fun SquadScreen(
     onCheerMember: (String) -> Unit,
     onRemoveMember: (String) -> Unit,
     onShowToast: (String) -> Unit,
+    listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboard.current
+    val focusManager = LocalFocusManager.current
+    val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) focusManager.clearFocus()
+    }
 
     val profile = state.socialProfile
     val reducedMotion = LocalReducedMotion.current
@@ -88,11 +96,12 @@ fun SquadScreen(
     }
 
     LazyColumn(
+        state = listState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        item(key = "own_profile") {
+        item(key = "own_profile", contentType = "squad_profile") {
             Column {
                 IosSectionHeader("Eigenes Profil")
                 GabelwurfCard {
@@ -149,6 +158,7 @@ fun SquadScreen(
                                             clipboard.setClipEntry(
                                                 ClipEntry(ClipData.newPlainText("Gabelwurf Einladung", inviteUrl))
                                             )
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             onShowToast("Einladungslink kopiert")
                                         }
                                     },
@@ -186,7 +196,7 @@ fun SquadScreen(
             }
         }
 
-        item(key = "redeem_link") {
+        item(key = "redeem_link", contentType = "squad_redeem") {
             Column {
                 IosSectionHeader("Einladen & Importieren")
                 GabelwurfCard {
@@ -222,14 +232,10 @@ fun SquadScreen(
             }
         }
 
-        item(key = "members_group") {
+        item(key = "members_group", contentType = "squad_members") {
             Column {
                 IosSectionHeader("Squad-Mitglieder (${state.squadMembers.size})")
-                GabelwurfCard(
-                    modifier = if (reducedMotion) Modifier else Modifier.animateContentSize(
-                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f)
-                    )
-                ) {
+                GabelwurfCard {
                     Column {
                         if (state.squadMembers.isEmpty()) {
                             Text(
@@ -290,25 +296,14 @@ private fun SquadMemberRow(
     onCheer: () -> Unit,
     onRequestDelete: () -> Unit
 ) {
-    var cheerTrigger by remember { mutableIntStateOf(0) }
-    var cheeringBurst by remember { mutableStateOf(false) }
-
-    LaunchedEffect(cheerTrigger) {
-        if (cheerTrigger > 0) {
-            cheeringBurst = true
-            delay(260)
-            cheeringBurst = false
+    val scope = rememberCoroutineScope()
+    val cheerAnim = remember { Animatable(1f) }
+    val subtitleText = remember(member.cheersCount, member.code) {
+        buildString {
+            append("${member.cheersCount} Cheers")
+            if (!member.code.isNullOrBlank()) append(" · ${member.code}")
         }
     }
-
-    val cheerScale by animateFloatAsState(
-        targetValue = if (cheeringBurst) 1.38f else 1f,
-        animationSpec = if (reducedMotion) snap() else spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = 700f
-        ),
-        label = "CheerBounce"
-    )
 
     Row(
         modifier = Modifier
@@ -325,17 +320,31 @@ private fun SquadMemberRow(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = buildString {
-                    append("${member.cheersCount} Cheers")
-                    if (!member.code.isNullOrBlank()) append(" · ${member.code}")
-                },
+                text = subtitleText,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
         Tactile3DButton(
             onClick = {
-                cheerTrigger++
+                if (!reducedMotion) {
+                    scope.launch {
+                        cheerAnim.animateTo(
+                            targetValue = 1.38f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                stiffness = 900f
+                            )
+                        )
+                        cheerAnim.animateTo(
+                            targetValue = 1f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                stiffness = 600f
+                            )
+                        )
+                    }
+                }
                 onCheer()
             },
             style = Tactile3DButtonStyle.SECONDARY_DARK,
@@ -350,8 +359,9 @@ private fun SquadMemberRow(
                 modifier = Modifier
                     .size(16.dp)
                     .graphicsLayer {
-                        scaleX = cheerScale
-                        scaleY = cheerScale
+                        val s = cheerAnim.value
+                        scaleX = s
+                        scaleY = s
                     }
             )
             Spacer(Modifier.size(5.dp))

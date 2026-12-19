@@ -14,8 +14,6 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,10 +22,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FlashlightOff
@@ -66,7 +67,6 @@ import com.example.domain.model.FoodProduct
 import com.example.domain.model.MealType
 import com.example.domain.util.GermanNumberUtil
 import com.example.ui.components.GabelwurfCard
-import com.example.ui.components.LocalReducedMotion
 import com.example.ui.components.Tactile3DButton
 import com.example.ui.components.Tactile3DButtonStyle
 import com.google.zxing.BarcodeFormat
@@ -91,7 +91,6 @@ fun BarcodeScannerModal(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
-    val reducedMotion = LocalReducedMotion.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var hasPermission by remember {
@@ -145,10 +144,8 @@ fun BarcodeScannerModal(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(
-                    if (reducedMotion) Modifier
-                    else Modifier.animateContentSize(animationSpec = spring(dampingRatio = 0.8f, stiffness = 360f))
-                )
+                .imePadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -312,13 +309,15 @@ fun BarcodeScannerModal(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        OutlinedTextField(
-                            value = gramsText,
-                            onValueChange = { gramsText = it.filter { ch -> ch.isDigit() } },
-                            label = { Text("Menge (g)") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
+                        PortionQuickChips(
+                            product = product,
+                            selectedGrams = gramsText.toIntOrNull() ?: -1,
+                            onSelectGrams = { gramsText = it.toString() }
+                        )
+                        GramsStepperField(
+                            gramsText = gramsText,
+                            onGramsTextChange = { gramsText = it },
+                            stepGrams = if (product.defaultServingG <= 25) 5 else 10
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Tactile3DButton(

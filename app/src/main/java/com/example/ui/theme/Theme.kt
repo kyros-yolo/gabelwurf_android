@@ -12,14 +12,14 @@ import androidx.compose.ui.unit.dp
 import com.example.domain.model.AppThemeMode
 
 private val DarkColorScheme = darkColorScheme(
-    primary = EmeraldVibrantDark,
-    onPrimary = Color(0xFF042611),
-    primaryContainer = Color(0xFF123821),
-    onPrimaryContainer = Color(0xFF86EFAC),
-    secondary = Color(0xFF38BDF8),
-    onSecondary = Color(0xFF042333),
-    secondaryContainer = Color(0xFF1E2B38),
-    onSecondaryContainer = Color(0xFFBAE6FD),
+    primary = AquaCyan,
+    onPrimary = AquaOnAccent,
+    primaryContainer = AquaContainerDark,
+    onPrimaryContainer = AquaOnContainerDark,
+    secondary = AquaMint,
+    onSecondary = AquaOnAccent,
+    secondaryContainer = Color(0xFF1B3633),
+    onSecondaryContainer = Color(0xFFA7F7E1),
     tertiary = CheerCoral,
     onTertiary = Color(0xFF2D0D02),
     background = IosGroupedBgDark,
@@ -34,14 +34,14 @@ private val DarkColorScheme = darkColorScheme(
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = AlpineEmerald,
+    primary = AquaDeepTeal,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFE3F5EE),
-    onPrimaryContainer = AlpineEmeraldDark,
-    secondary = Color(0xFF0A84FF),
+    primaryContainer = AquaContainerLight,
+    onPrimaryContainer = AquaOnContainerLight,
+    secondary = AquaDeepMint,
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFE5F1FF),
-    onSecondaryContainer = Color(0xFF003B73),
+    secondaryContainer = Color(0xFFE0F7F2),
+    onSecondaryContainer = Color(0xFF044D40),
     tertiary = CheerCoral,
     onTertiary = Color.White,
     background = IosGroupedBgLight,

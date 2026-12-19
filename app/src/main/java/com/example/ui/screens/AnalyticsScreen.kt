@@ -1,13 +1,8 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateIntAsState
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.spring
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,6 +15,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.TrendingDown
 import androidx.compose.material.icons.automirrored.filled.TrendingFlat
@@ -71,6 +68,9 @@ import com.example.ui.components.LocalReducedMotion
 import com.example.ui.components.Tactile3DButton
 import com.example.ui.components.Tactile3DButtonStyle
 import com.example.ui.state.GabelwurfUiState
+import com.example.ui.theme.AquaCyan
+import com.example.ui.theme.AquaGradients
+import com.example.ui.theme.AquaMint
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -84,6 +84,7 @@ fun AnalyticsScreen(
     onOpenQuickAdd: () -> Unit,
     onCreateDemoWeek: () -> Unit,
     onDeleteDemoData: () -> Unit,
+    listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
     val analytics = state.sevenDayAnalytics
@@ -101,18 +102,19 @@ fun AnalyticsScreen(
         if (showAllMeasurements) state.bodyMeasurements else state.bodyMeasurements.take(10)
     }
 
-    val intSpec = if (reducedMotion) snap<Int>() else spring(dampingRatio = 0.8f, stiffness = 320f)
-    val animatedAvgKcal by animateIntAsState(analytics.avgKcal, animationSpec = intSpec, label = "AvgKcal")
-    val animatedBalance by animateIntAsState(analytics.adherenceRatePercent, animationSpec = intSpec, label = "BalancePct")
-    val animatedActMin by animateIntAsState(analytics.totalActivityMinutes, animationSpec = intSpec, label = "ActMin")
-    val animatedTdee by animateIntAsState(tdee.adaptiveTdee, animationSpec = intSpec, label = "TdeeVal")
+    val avgKcalText = remember(analytics.avgKcal) { "${GermanNumberUtil.formatInt(analytics.avgKcal)} kcal" }
+    val avgProteinText = remember(analytics.avgProtein) { "${GermanNumberUtil.formatOneDecimal(analytics.avgProtein)} g" }
+    val balanceText = remember(analytics.adherenceRatePercent) { "${analytics.adherenceRatePercent}%" }
+    val actMinText = remember(analytics.totalActivityMinutes) { "${analytics.totalActivityMinutes} Min." }
+    val tdeeText = remember(tdee.adaptiveTdee) { "${GermanNumberUtil.formatInt(tdee.adaptiveTdee)} kcal" }
 
     LazyColumn(
+        state = listState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        item(key = "7day_grid") {
+        item(key = "7day_grid", contentType = "analytics_grid") {
             Column {
                 IosSectionHeader("7-Tage-Überblick")
                 GabelwurfCard {
@@ -126,12 +128,12 @@ fun AnalyticsScreen(
                         ) {
                             MetricTile(
                                 label = "Ø Energie / Tag",
-                                value = "${GermanNumberUtil.formatInt(animatedAvgKcal)} kcal",
+                                value = avgKcalText,
                                 modifier = Modifier.weight(1f)
                             )
                             MetricTile(
                                 label = "Ø Protein / Tag",
-                                value = "${GermanNumberUtil.formatOneDecimal(analytics.avgProtein)} g",
+                                value = avgProteinText,
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -141,13 +143,13 @@ fun AnalyticsScreen(
                         ) {
                             MetricTile(
                                 label = "Energie-Balance",
-                                value = "$animatedBalance%",
+                                value = balanceText,
                                 subtitle = "${analytics.activeDaysCount} erfasste Tage",
                                 modifier = Modifier.weight(1f)
                             )
                             MetricTile(
                                 label = "Bewegung (7 Tage)",
-                                value = "$animatedActMin Min.",
+                                value = actMinText,
                                 subtitle = "Streak: ${analytics.streakDays} Tage",
                                 modifier = Modifier.weight(1f)
                             )
@@ -158,7 +160,7 @@ fun AnalyticsScreen(
         }
 
         if (analytics.dailyCaloriePoints.isNotEmpty()) {
-            item(key = "7day_chart") {
+            item(key = "7day_chart", contentType = "analytics_chart") {
                 Column {
                     IosSectionHeader("Kalorienverlauf (7 Tage)")
                     GabelwurfCard {
@@ -173,10 +175,10 @@ fun AnalyticsScreen(
             }
         }
 
-        item(key = "adaptive_tdee") {
+        item(key = "adaptive_tdee", contentType = "analytics_tdee") {
             Column {
                 IosSectionHeader("Energiebedarf & Verlauf")
-                GabelwurfCard(modifier = if (reducedMotion) Modifier else Modifier.animateContentSize()) {
+                GabelwurfCard {
                     Column(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -216,7 +218,7 @@ fun AnalyticsScreen(
                         ) {
                             MetricTile(
                                 label = "Energiebedarf (TDEE)",
-                                value = "${GermanNumberUtil.formatInt(animatedTdee)} kcal",
+                                value = tdeeText,
                                 subtitle = if (tdee.hasEnoughData) "14-Tage-Kalibrierung" else "Basis-Schätzung",
                                 modifier = Modifier.weight(1f)
                             )
@@ -264,7 +266,7 @@ fun AnalyticsScreen(
             }
         }
 
-        item(key = "actions") {
+        item(key = "actions", contentType = "analytics_actions") {
             Column {
                 IosSectionHeader("Schnellzugriff")
                 GabelwurfCard {
@@ -340,7 +342,7 @@ fun AnalyticsScreen(
         }
 
         if (displayedMeasurements.isNotEmpty()) {
-            item(key = "measurements_list") {
+            item(key = "measurements_list", contentType = "analytics_measurements") {
                 Column {
                     IosSectionHeader("Erfasste Körperdaten (${state.bodyMeasurements.size})")
                     GabelwurfCard {
@@ -422,6 +424,12 @@ private fun SevenDayCalorieBarChart(
         }
     }
 
+    val dashedEffect = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 8f)) }
+    val targetLabel = remember(targetKcal) { "Richtwert: ${GermanNumberUtil.formatInt(targetKcal)} kcal" }
+    val todayLabel = remember(points) {
+        points.lastOrNull()?.let { "Heute: ${GermanNumberUtil.formatInt(it.kcal)} kcal" }
+    }
+
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -429,13 +437,13 @@ private fun SevenDayCalorieBarChart(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Richtwert: ${GermanNumberUtil.formatInt(targetKcal)} kcal",
+                text = targetLabel,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            points.lastOrNull()?.let { today ->
+            todayLabel?.let { label ->
                 Text(
-                    text = "Heute: ${GermanNumberUtil.formatInt(today.kcal)} kcal",
+                    text = label,
                     style = MaterialTheme.typography.labelSmall,
                     color = barColor,
                     fontWeight = FontWeight.SemiBold
@@ -443,43 +451,56 @@ private fun SevenDayCalorieBarChart(
             }
         }
 
-        Canvas(
+        Spacer(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(116.dp)
-        ) {
-            val slotWidth = size.width / points.size.coerceAtLeast(1)
-            val barWidth = (slotWidth * 0.56f).coerceAtMost(38.dp.toPx())
-            val chartBottom = size.height - 4.dp.toPx()
-            val chartHeight = chartBottom - 6.dp.toPx()
+                .drawWithCache {
+                    val slotWidth = size.width / points.size.coerceAtLeast(1)
+                    val barWidth = (slotWidth * 0.56f).coerceAtMost(38.dp.toPx())
+                    val chartBottom = size.height - 4.dp.toPx()
+                    val chartHeight = chartBottom - 6.dp.toPx()
+                    val targetY = chartBottom - (targetKcal / maxVal).coerceIn(0f, 1f) * chartHeight
+                    val strokePx = 1.5.dp.toPx()
+                    val minBarPx = 4.dp.toPx()
+                    val zeroBarPx = 2.dp.toPx()
+                    val radius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+                    val halfBar = barWidth / 2f
 
-            val targetY = chartBottom - (targetKcal / maxVal).coerceIn(0f, 1f) * chartHeight
-            drawLine(
-                color = guidelineColor,
-                start = Offset(0f, targetY),
-                end = Offset(size.width, targetY),
-                strokeWidth = 1.5.dp.toPx(),
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
-            )
+                    onDrawBehind {
+                        drawLine(
+                            color = guidelineColor,
+                            start = Offset(0f, targetY),
+                            end = Offset(size.width, targetY),
+                            strokeWidth = strokePx,
+                            pathEffect = dashedEffect
+                        )
 
-            points.forEachIndexed { idx, pt ->
-                val centerX = idx * slotWidth + slotWidth / 2f
-                val ratio = (pt.kcal / maxVal).coerceIn(0f, 1f) * progress.value
-                val barHeight = if (pt.kcal > 0) (ratio * chartHeight).coerceAtLeast(4.dp.toPx()) else 2.dp.toPx()
-                val topY = chartBottom - barHeight
-                val color = when {
-                    pt.kcal == 0 -> inactiveBarColor
-                    pt.isToday -> barColor
-                    else -> barColor.copy(alpha = 0.62f)
+                        val animVal = progress.value
+                        points.forEachIndexed { idx, pt ->
+                            val centerX = idx * slotWidth + slotWidth / 2f
+                            val ratio = (pt.kcal / maxVal).coerceIn(0f, 1f) * animVal
+                            val barHeight = if (pt.kcal > 0) (ratio * chartHeight).coerceAtLeast(minBarPx) else zeroBarPx
+                            val topY = chartBottom - barHeight
+                            if (pt.kcal == 0) {
+                                drawRoundRect(
+                                    color = inactiveBarColor,
+                                    topLeft = Offset(centerX - halfBar, topY),
+                                    size = Size(barWidth, barHeight),
+                                    cornerRadius = radius
+                                )
+                            } else {
+                                drawRoundRect(
+                                    brush = if (pt.isToday) AquaGradients.VerticalAccent else AquaGradients.VerticalAccentSoft,
+                                    topLeft = Offset(centerX - halfBar, topY),
+                                    size = Size(barWidth, barHeight),
+                                    cornerRadius = radius
+                                )
+                            }
+                        }
+                    }
                 }
-                drawRoundRect(
-                    color = color,
-                    topLeft = Offset(centerX - barWidth / 2f, topY),
-                    size = Size(barWidth, barHeight),
-                    cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
-                )
-            }
-        }
+        )
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -544,17 +565,32 @@ private fun WeightSparkline(
     val lineColor = MaterialTheme.colorScheme.primary
     val targetLineColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.7f)
 
-    val allValues = buildList {
-        measurements.forEach { add(it.weightKg) }
-        if (targetWeightKg != null) add(targetWeightKg)
+    val dashedEffect = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 8f)) }
+    val stats = remember(measurements, targetWeightKg) {
+        var minW = measurements.first().weightKg
+        var maxW = measurements.first().weightKg
+        for (m in measurements) {
+            if (m.weightKg < minW) minW = m.weightKg
+            if (m.weightKg > maxW) maxW = m.weightKg
+        }
+        val minWithTarget = if (targetWeightKg != null) minOf(minW, targetWeightKg) else minW
+        val maxWithTarget = if (targetWeightKg != null) maxOf(maxW, targetWeightKg) else maxW
+        val spanVal = (maxWithTarget - minWithTarget).takeIf { it > 0.1 } ?: 1.0
+        val start = measurements.first().dateKey
+        val end = measurements.last().dateKey
+        Triple(
+            minWithTarget to spanVal,
+            start to end,
+            "Min ${GermanNumberUtil.formatOneDecimal(minW)} kg" to "Max ${GermanNumberUtil.formatOneDecimal(maxW)} kg"
+        )
     }
-    val minVal = allValues.minOrNull() ?: 0.0
-    val maxVal = allValues.maxOrNull() ?: 1.0
-    val span = (maxVal - minVal).takeIf { it > 0.1 } ?: 1.0
-
-    val startKey = measurements.first().dateKey
-    val endKey = measurements.last().dateKey
-    val totalDays = DateUtil.daysBetween(startKey, endKey).coerceAtLeast(0)
+    val minVal = stats.first.first
+    val span = stats.first.second
+    val startKey = stats.second.first
+    val endKey = stats.second.second
+    val totalDays = remember(startKey, endKey) { DateUtil.daysBetween(startKey, endKey).coerceAtLeast(0) }
+    val startShort = remember(startKey) { DateUtil.formatShortDe(startKey) }
+    val endShort = remember(endKey) { DateUtil.formatShortDe(endKey) }
 
     val reveal = remember(measurements) { Animatable(if (reducedMotion) 1f else 0f) }
     LaunchedEffect(measurements, reducedMotion) {
@@ -572,12 +608,12 @@ private fun WeightSparkline(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "Min ${GermanNumberUtil.formatOneDecimal(measurements.minOf { it.weightKg })} kg",
+                text = stats.third.first,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
-                text = "Max ${GermanNumberUtil.formatOneDecimal(measurements.maxOf { it.weightKg })} kg",
+                text = stats.third.second,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -629,9 +665,15 @@ private fun WeightSparkline(
                             close()
                         }
                     } else null
+                    val lineBrush = Brush.horizontalGradient(
+                        colors = listOf(AquaCyan, AquaMint),
+                        startX = 0f,
+                        endX = size.width
+                    )
                     val fillBrush = Brush.verticalGradient(
                         colors = listOf(
-                            lineColor.copy(alpha = 0.22f),
+                            AquaCyan.copy(alpha = 0.24f),
+                            AquaMint.copy(alpha = 0.08f),
                             Color.Transparent
                         )
                     )
@@ -643,7 +685,7 @@ private fun WeightSparkline(
                                 start = Offset(0f, targetY),
                                 end = Offset(size.width, targetY),
                                 strokeWidth = 2.5f,
-                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
+                                pathEffect = dashedEffect
                             )
                         }
 
@@ -661,14 +703,15 @@ private fun WeightSparkline(
 
                         drawPath(
                             path = drawnPath,
-                            color = lineColor,
+                            brush = lineBrush,
                             style = Stroke(width = 5.5f, cap = StrokeCap.Round)
                         )
 
                         val visibleDots = (coords.size * progress).toInt().coerceAtLeast(1)
                         for (i in 0 until visibleDots) {
                             val pt = coords[i]
-                            drawCircle(color = lineColor, radius = 6.5f, center = pt)
+                            val dotColor = if (i == coords.lastIndex) AquaMint else lineColor
+                            drawCircle(color = dotColor, radius = 6.5f, center = pt)
                             drawCircle(color = Color.White, radius = 2.6f, center = pt)
                         }
                     }
@@ -680,7 +723,7 @@ private fun WeightSparkline(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = DateUtil.formatShortDe(startKey),
+                text = startShort,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -692,7 +735,7 @@ private fun WeightSparkline(
                 )
             }
             Text(
-                text = DateUtil.formatShortDe(endKey),
+                text = endShort,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

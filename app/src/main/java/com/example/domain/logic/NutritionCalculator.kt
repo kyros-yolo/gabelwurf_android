@@ -79,28 +79,63 @@ object NutritionCalculator {
         goals: DailyGoals,
         includeActivityInRing: Boolean = false
     ): DailySummary {
-        val dayEntries = entries.filter { it.dateKey == dateKey }
-        val dayActivities = activities.filter { it.dateKey == dateKey }
+        val grouped = HashMap<MealType, MutableList<DiaryEntry>>(4)
+        for (mt in MealType.entries) grouped[mt] = ArrayList()
 
-        val mealMap = MealType.entries.associateWith { mealType ->
-            val mealEntries = dayEntries.filter { MealType.fromId(it.meal) == mealType }
-            MealSummary(
+        var totalKcal = 0
+        var totalProteinRaw = 0.0
+        var totalCarbsRaw = 0.0
+        var totalFatRaw = 0.0
+        var totalFiberRaw = 0.0
+
+        for (entry in entries) {
+            if (entry.dateKey != dateKey) continue
+            grouped[MealType.fromId(entry.meal)]?.add(entry)
+            totalKcal += entry.kcal
+            totalProteinRaw += entry.protein
+            totalCarbsRaw += entry.carbs
+            totalFatRaw += entry.fat
+            totalFiberRaw += entry.fiber
+        }
+
+        var burnedKcal = 0
+        var activityMinutes = 0
+        for (act in activities) {
+            if (act.dateKey != dateKey) continue
+            burnedKcal += act.kcalBurned
+            activityMinutes += act.durationMin
+        }
+
+        val mealMap = LinkedHashMap<MealType, MealSummary>(MealType.entries.size)
+        for (mealType in MealType.entries) {
+            val mealEntries = grouped[mealType].orEmpty()
+            var mKcal = 0
+            var mP = 0.0
+            var mC = 0.0
+            var mF = 0.0
+            var mFi = 0.0
+            for (e in mealEntries) {
+                mKcal += e.kcal
+                mP += e.protein
+                mC += e.carbs
+                mF += e.fat
+                mFi += e.fiber
+            }
+            mealMap[mealType] = MealSummary(
                 mealType = mealType,
                 entries = mealEntries,
-                kcal = mealEntries.sumOf { it.kcal },
-                protein = round1(mealEntries.sumOf { it.protein }),
-                carbs = round1(mealEntries.sumOf { it.carbs }),
-                fat = round1(mealEntries.sumOf { it.fat }),
-                fiber = round1(mealEntries.sumOf { it.fiber })
+                kcal = mKcal,
+                protein = round1(mP),
+                carbs = round1(mC),
+                fat = round1(mF),
+                fiber = round1(mFi)
             )
         }
 
-        val totalKcal = dayEntries.sumOf { it.kcal }
-        val totalProtein = round1(dayEntries.sumOf { it.protein })
-        val totalCarbs = round1(dayEntries.sumOf { it.carbs })
-        val totalFat = round1(dayEntries.sumOf { it.fat })
-        val totalFiber = round1(dayEntries.sumOf { it.fiber })
-        val burnedKcal = dayActivities.sumOf { it.kcalBurned }
+        val totalProtein = round1(totalProteinRaw)
+        val totalCarbs = round1(totalCarbsRaw)
+        val totalFat = round1(totalFatRaw)
+        val totalFiber = round1(totalFiberRaw)
 
         val effectiveTarget = if (includeActivityInRing) goals.kcalTarget + burnedKcal else goals.kcalTarget
         val remainingKcal = effectiveTarget - totalKcal
@@ -138,7 +173,7 @@ object NutritionCalculator {
             carbsPercent = carbsPct,
             fatPercent = fatPct,
             burnedKcal = burnedKcal,
-            activityMinutes = dayActivities.sumOf { it.durationMin },
+            activityMinutes = activityMinutes,
             includesActivityInRing = includeActivityInRing
         )
     }
@@ -150,8 +185,7 @@ object NutritionCalculator {
         activities: List<ActivityEntry>,
         goals: DailyGoals
     ): AdaptiveTdeeResult {
-        val sorted = measurements.sortedWith(compareBy<BodyMeasurement> { it.dateKey }.thenBy { it.createdAt })
-        if (sorted.isEmpty()) {
+        if (measurements.isEmpty()) {
             return AdaptiveTdeeResult(
                 adaptiveTdee = goals.kcalTarget,
                 weightChangeKg = 0.0,
@@ -161,6 +195,7 @@ object NutritionCalculator {
             )
         }
 
+        val sorted = measurements.sortedWith(compareBy<BodyMeasurement> { it.dateKey }.thenBy { it.createdAt })
         val latest = sorted.last()
         val heightCm = latest.heightCm ?: goals.heightCm ?: 175.0
         val ageAssumption = (goals.ageYears ?: 30).coerceIn(14, 100).toDouble()
@@ -169,9 +204,13 @@ object NutritionCalculator {
         val bmr = (10.0 * latest.weightKg) + (6.25 * heightCm) - (5.0 * ageAssumption) + sexOffset
 
         val windowStartKey = DateUtil.shiftKey(todayKey, -13)
-        val recentActivities = activities.filter { it.dateKey in windowStartKey..todayKey }
-        val avgSportKcalPerDay = recentActivities.sumOf { it.kcalBurned } / 14.0
-        val baseTdee = (bmr * activityFactor) + avgSportKcalPerDay
+        var sportKcalSum = 0
+        for (act in activities) {
+            if (act.dateKey in windowStartKey..todayKey) {
+                sportKcalSum += act.kcalBurned
+            }
+        }
+        val baseTdee = (bmr * activityFactor) + (sportKcalSum / 14.0)
 
         val recentMeasurements = sorted.filter { it.dateKey in windowStartKey..todayKey }
         if (recentMeasurements.size < 2) {
@@ -192,14 +231,16 @@ object NutritionCalculator {
         val slopeKgPerDay = linearRegressionSlope(points)
         val weightChangeKg = round1(slopeKgPerDay * spanDays)
 
-        val dayCalories = entries
-            .filter { it.dateKey in windowStartKey..todayKey }
-            .groupBy { it.dateKey }
-            .mapValues { (_, list) -> list.sumOf { it.kcal } }
-            .filterValues { it > 0 }
+        val dayCalories = HashMap<String, Int>()
+        for (e in entries) {
+            if (e.dateKey in windowStartKey..todayKey) {
+                dayCalories[e.dateKey] = (dayCalories[e.dateKey] ?: 0) + e.kcal
+            }
+        }
+        val positiveDays = dayCalories.values.filter { it > 0 }
 
-        val adaptiveRaw = if (dayCalories.size >= 3 && spanDays >= 3) {
-            val avgIntake = dayCalories.values.average()
+        val adaptiveRaw = if (positiveDays.size >= 3 && spanDays >= 3) {
+            val avgIntake = positiveDays.average()
             val empiricalTdee = avgIntake - (slopeKgPerDay * 7700.0)
             val blended = (empiricalTdee * 0.6) + (baseTdee * 0.4)
             blended.coerceIn(baseTdee - 600.0, baseTdee + 600.0)
@@ -243,22 +284,40 @@ object NutritionCalculator {
         measurements: List<BodyMeasurement>,
         goals: DailyGoals
     ): SevenDayAnalytics {
-        val last7DaysOrdered = (6 downTo 0).map { DateUtil.shiftKey(todayKey, -it) }
-        val last7Days = last7DaysOrdered.toSet()
-        val entriesByDay = entries.groupBy { it.dateKey }
-        val activitiesByDay = activities.groupBy { it.dateKey }
+        val last7DaysOrdered = Array(7) { idx -> DateUtil.shiftKey(todayKey, -(6 - idx)) }
+        val last7DaysSet = HashSet<String>(10).apply { addAll(last7DaysOrdered) }
+
+        val kcalByDay = HashMap<String, Int>()
+        val proteinByDay = HashMap<String, Double>()
+        val daysWithEntries = HashSet<String>()
+        for (e in entries) {
+            daysWithEntries.add(e.dateKey)
+            if (e.dateKey in last7DaysSet) {
+                kcalByDay[e.dateKey] = (kcalByDay[e.dateKey] ?: 0) + e.kcal
+                proteinByDay[e.dateKey] = (proteinByDay[e.dateKey] ?: 0.0) + e.protein
+            }
+        }
+
+        val burnedByDay = HashMap<String, Int>()
+        var activityMinutes = 0
+        for (act in activities) {
+            if (act.dateKey in last7DaysSet) {
+                burnedByDay[act.dateKey] = (burnedByDay[act.dateKey] ?: 0) + act.kcalBurned
+                activityMinutes += act.durationMin
+            }
+        }
 
         var activeDays = 0
         var adherentDays = 0
         var sumKcal = 0
         var sumProtein = 0.0
+        val minBalanced = (goals.kcalTarget * 0.70).roundToInt()
+        val maxBalanced = (goals.kcalTarget * 1.15).roundToInt()
 
-        val chartPoints = mutableListOf<DayCaloriePoint>()
-
+        val chartPoints = ArrayList<DayCaloriePoint>(7)
         for (day in last7DaysOrdered) {
-            val list = entriesByDay[day].orEmpty()
-            val dayKcal = list.sumOf { it.kcal }
-            val dayBurned = activitiesByDay[day].orEmpty().sumOf { it.kcalBurned }
+            val dayKcal = kcalByDay[day] ?: 0
+            val dayBurned = burnedByDay[day] ?: 0
             chartPoints += DayCaloriePoint(
                 dateKey = day,
                 labelShort = DateUtil.formatWeekdayShortDe(day),
@@ -266,12 +325,10 @@ object NutritionCalculator {
                 burnedKcal = dayBurned,
                 isToday = day == todayKey
             )
-            if (list.isNotEmpty()) {
+            if (day in daysWithEntries) {
                 activeDays++
                 sumKcal += dayKcal
-                sumProtein += list.sumOf { it.protein }
-                val minBalanced = (goals.kcalTarget * 0.70).roundToInt()
-                val maxBalanced = (goals.kcalTarget * 1.15).roundToInt()
+                sumProtein += proteinByDay[day] ?: 0.0
                 if (dayKcal in minBalanced..maxBalanced) {
                     adherentDays++
                 }
@@ -282,16 +339,17 @@ object NutritionCalculator {
         val avgProtein = if (activeDays > 0) round1(sumProtein / activeDays) else 0.0
         val adherenceRate = if (activeDays > 0) ((adherentDays.toDouble() / activeDays) * 100.0).roundToInt() else 0
 
-        val streakDays = computeStreak(todayKey, entriesByDay)
+        val streakDays = computeStreakFromDaySet(todayKey, daysWithEntries)
 
-        val activityMinutes = activities
-            .filter { it.dateKey in last7Days }
-            .sumOf { it.durationMin }
-
-        val recentWeights = measurements
-            .filter { it.dateKey in last7Days }
-            .map { it.weightKg }
-        val avgWeight = if (recentWeights.isNotEmpty()) round1(recentWeights.average()) else null
+        var weightSum = 0.0
+        var weightCount = 0
+        for (m in measurements) {
+            if (m.dateKey in last7DaysSet) {
+                weightSum += m.weightKg
+                weightCount++
+            }
+        }
+        val avgWeight = if (weightCount > 0) round1(weightSum / weightCount) else null
 
         return SevenDayAnalytics(
             avgKcal = avgKcal,
@@ -306,17 +364,32 @@ object NutritionCalculator {
     }
 
     fun computeStreak(todayKey: String, entriesByDay: Map<String, List<DiaryEntry>>): Int {
-        var checkDate = if (!entriesByDay[todayKey].isNullOrEmpty()) {
+        val daySet = entriesByDay.filterValues { it.isNotEmpty() }.keys
+        return computeStreakFromDaySet(todayKey, daySet)
+    }
+
+    private fun computeStreakFromDaySet(todayKey: String, daysWithEntries: Set<String>): Int {
+        var checkDate = if (todayKey in daysWithEntries) {
             todayKey
         } else {
             DateUtil.shiftKey(todayKey, -1)
         }
         var streak = 0
-        while (!entriesByDay[checkDate].isNullOrEmpty() && streak < 3650) {
+        while (checkDate in daysWithEntries && streak < 3650) {
             streak++
             checkDate = DateUtil.shiftKey(checkDate, -1)
         }
         return streak
+    }
+
+    fun buildRecentUsageMap(entries: List<DiaryEntry>): Map<String, Long> {
+        val recentUsage = HashMap<String, Long>(64)
+        for (entry in entries) {
+            val pid = entry.productId ?: continue
+            val prev = recentUsage[pid] ?: 0L
+            if (entry.createdAt > prev) recentUsage[pid] = entry.createdAt
+        }
+        return recentUsage
     }
 
     fun rankProducts(
@@ -324,37 +397,64 @@ object NutritionCalculator {
         entries: List<DiaryEntry>,
         query: String,
         filterMode: FoodFilterMode = FoodFilterMode.ALLE
+    ): List<FoodProduct> = rankProducts(
+        products = products,
+        recentUsage = buildRecentUsageMap(entries),
+        query = query,
+        filterMode = filterMode
+    )
+
+    private class ScoredProduct(
+        val product: FoodProduct,
+        val favBucket: Boolean,
+        val recentAt: Long,
+        val startsWith: Boolean,
+        val lowerName: String
+    )
+
+    fun rankProducts(
+        products: List<FoodProduct>,
+        recentUsage: Map<String, Long>,
+        query: String,
+        filterMode: FoodFilterMode = FoodFilterMode.ALLE
     ): List<FoodProduct> {
         val trimmed = query.trim().lowercase()
-        val recentUsage = mutableMapOf<String, Long>()
-        for (entry in entries) {
-            val pid = entry.productId ?: continue
-            val prev = recentUsage[pid] ?: 0L
-            if (entry.createdAt > prev) recentUsage[pid] = entry.createdAt
-        }
+        val hasQuery = trimmed.isNotEmpty()
+        val scored = ArrayList<ScoredProduct>(products.size)
 
-        val byMode = when (filterMode) {
-            FoodFilterMode.ALLE -> products
-            FoodFilterMode.FAVORITEN -> products.filter { it.isFavorite }
-            FoodFilterMode.ZULETZT -> products.filter { (recentUsage[it.id] ?: 0L) > 0L }
-            FoodFilterMode.EIGENE -> products.filter { it.isCustom }
-        }
-
-        val filtered = if (trimmed.isEmpty()) {
-            byMode
-        } else {
-            byMode.filter { p ->
-                p.name.lowercase().contains(trimmed) ||
-                    (p.brand?.lowercase()?.contains(trimmed) == true) ||
-                    (p.barcode?.contains(trimmed) == true)
+        for (p in products) {
+            val recentAt = recentUsage[p.id] ?: 0L
+            when (filterMode) {
+                FoodFilterMode.ALLE -> Unit
+                FoodFilterMode.FAVORITEN -> if (!p.isFavorite) continue
+                FoodFilterMode.ZULETZT -> if (recentAt <= 0L) continue
+                FoodFilterMode.EIGENE -> if (!p.isCustom) continue
             }
+
+            val lowerName = p.name.lowercase()
+            if (hasQuery) {
+                val nameHit = lowerName.contains(trimmed)
+                val brandHit = !nameHit && (p.brand?.lowercase()?.contains(trimmed) == true)
+                val barcodeHit = !nameHit && !brandHit && (p.barcode?.contains(trimmed) == true)
+                if (!nameHit && !brandHit && !barcodeHit) continue
+            }
+
+            scored += ScoredProduct(
+                product = p,
+                favBucket = if (filterMode == FoodFilterMode.ZULETZT) false else p.isFavorite,
+                recentAt = recentAt,
+                startsWith = hasQuery && lowerName.startsWith(trimmed),
+                lowerName = lowerName
+            )
         }
 
-        return filtered.sortedWith(
-            compareByDescending<FoodProduct> { if (filterMode == FoodFilterMode.ZULETZT) false else it.isFavorite }
-                .thenByDescending { recentUsage[it.id] ?: 0L }
-                .thenByDescending { trimmed.isNotEmpty() && it.name.lowercase().startsWith(trimmed) }
-                .thenBy { it.name.lowercase() }
+        scored.sortWith(
+            compareByDescending<ScoredProduct> { it.favBucket }
+                .thenByDescending { it.recentAt }
+                .thenByDescending { it.startsWith }
+                .thenBy { it.lowerName }
         )
+
+        return scored.map { it.product }
     }
 }

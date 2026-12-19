@@ -13,6 +13,7 @@ import com.example.domain.model.UserSocialProfile
 import com.example.domain.util.DateUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -30,46 +31,54 @@ class GabelwurfRepository(
     val productsFlow: Flow<List<FoodProduct>> =
         db.foodProductDao().observeAll()
             .map { list -> list.map { it.toDomain() } }
+            .distinctUntilChanged()
             .flowOn(Dispatchers.Default)
 
     val diaryEntriesFlow: Flow<List<DiaryEntry>> =
         db.diaryEntryDao().observeAll()
             .map { list -> list.map { it.toDomain() } }
+            .distinctUntilChanged()
             .flowOn(Dispatchers.Default)
 
     val bodyMeasurementsFlow: Flow<List<BodyMeasurement>> =
         db.bodyMeasurementDao().observeAll()
             .map { list -> list.map { it.toDomain() } }
+            .distinctUntilChanged()
             .flowOn(Dispatchers.Default)
 
     val activitiesFlow: Flow<List<ActivityEntry>> =
         db.activityEntryDao().observeAll()
             .map { list -> list.map { it.toDomain() } }
+            .distinctUntilChanged()
             .flowOn(Dispatchers.Default)
 
     val goalsFlow: Flow<DailyGoals> =
         db.dailyGoalsDao().observe()
             .map { it?.toDomain() ?: DailyGoals() }
+            .distinctUntilChanged()
             .flowOn(Dispatchers.Default)
 
     val socialProfileFlow: Flow<UserSocialProfile?> =
         db.socialDao().observeProfile()
             .map { it?.toDomain() }
+            .distinctUntilChanged()
             .flowOn(Dispatchers.Default)
 
     val squadMembersFlow: Flow<List<SquadMember>> =
         db.socialDao().observeMembers()
             .map { list -> list.map { it.toDomain() } }
+            .distinctUntilChanged()
             .flowOn(Dispatchers.Default)
 
     val chatMessagesFlow: Flow<List<AIChatMessage>> =
         db.aiChatDao().observeAll()
             .map { list -> list.map { it.toDomain() } }
+            .distinctUntilChanged()
             .flowOn(Dispatchers.Default)
 
-    val preferencesFlow: Flow<AppPreferences> = preferencesStore.preferencesFlow
-    val chatAutoAddFlow: Flow<Boolean> = preferencesStore.chatAutoAddFlow
-    val apiKeyFlow: Flow<String?> = preferencesStore.apiKeyFlow
+    val preferencesFlow: Flow<AppPreferences> = preferencesStore.preferencesFlow.distinctUntilChanged()
+    val chatAutoAddFlow: Flow<Boolean> = preferencesStore.chatAutoAddFlow.distinctUntilChanged()
+    val apiKeyFlow: Flow<String?> = preferencesStore.apiKeyFlow.distinctUntilChanged()
 
     suspend fun initializeIfNeeded() = withContext(Dispatchers.IO) {
         val foodDao = db.foodProductDao()

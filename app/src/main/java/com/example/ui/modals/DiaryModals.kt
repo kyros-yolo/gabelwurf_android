@@ -1,7 +1,5 @@
 package com.example.ui.modals
 
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -12,16 +10,18 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarOutline
@@ -53,16 +54,26 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.Surface
 import com.example.domain.logic.NutritionCalculator
 import com.example.domain.model.ActivityCategory
 import com.example.domain.model.ActivityEntry
@@ -76,7 +87,6 @@ import com.example.domain.model.SharedMealBundle
 import com.example.domain.util.DateUtil
 import com.example.domain.util.GermanNumberUtil
 import com.example.ui.components.GabelwurfCard
-import com.example.ui.components.LocalReducedMotion
 import com.example.ui.components.Tactile3DButton
 import com.example.ui.components.Tactile3DButtonStyle
 import com.example.ui.theme.CalorieWarning
@@ -86,7 +96,7 @@ import com.example.ui.theme.CalorieWarning
 fun FoodSelectModal(
     initialMeal: MealType,
     products: List<FoodProduct>,
-    entries: List<DiaryEntry>,
+    recentUsage: Map<String, Long>,
     onlineResults: List<FoodProduct>,
     isSearchingOnline: Boolean,
     onSearchOnline: (String) -> Unit,
@@ -98,7 +108,8 @@ fun FoodSelectModal(
     onSaveEntry: (FoodProduct, Int, MealType) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val reducedMotion = LocalReducedMotion.current
+    val focusManager = LocalFocusManager.current
+    val listState = rememberLazyListState()
     var searchQuery by remember { mutableStateOf("") }
     var filterMode by remember { mutableStateOf(FoodFilterMode.ALLE) }
     var selectedProduct by remember { mutableStateOf<FoodProduct?>(null) }
@@ -106,8 +117,12 @@ fun FoodSelectModal(
     var meal by remember { mutableStateOf(initialMeal) }
     var mealDropdownExpanded by remember { mutableStateOf(false) }
 
-    val ranked = remember(products, entries, searchQuery, filterMode) {
-        NutritionCalculator.rankProducts(products, entries, searchQuery, filterMode)
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) focusManager.clearFocus()
+    }
+
+    val ranked = remember(products, recentUsage, searchQuery, filterMode) {
+        NutritionCalculator.rankProducts(products, recentUsage, searchQuery, filterMode)
     }
 
     ModalBottomSheet(
@@ -121,10 +136,6 @@ fun FoodSelectModal(
             modifier = Modifier
                 .fillMaxWidth()
                 .imePadding()
-                .then(
-                    if (reducedMotion) Modifier
-                    else Modifier.animateContentSize(animationSpec = spring(dampingRatio = 0.8f, stiffness = 360f))
-                )
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -164,6 +175,8 @@ fun FoodSelectModal(
                         }
                     } else null,
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -201,13 +214,14 @@ fun FoodSelectModal(
                 }
 
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 360.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                        .weight(1f, fill = false),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     if (onlineResults.isNotEmpty()) {
-                        item(key = "modal_online_header") {
+                        item(key = "modal_online_header", contentType = "modal_online_header") {
                             Text(
                                 text = "Online-Treffer",
                                 style = MaterialTheme.typography.labelMedium,
@@ -215,7 +229,7 @@ fun FoodSelectModal(
                                 modifier = Modifier.padding(vertical = 4.dp)
                             )
                         }
-                        items(onlineResults, key = { "modal_off_${it.id}" }) { product ->
+                        items(onlineResults, key = { "modal_off_${it.id}" }, contentType = { "modal_food_row" }) { product ->
                             ModalFoodRow(
                                 product = product,
                                 onSelect = {
@@ -229,7 +243,7 @@ fun FoodSelectModal(
                     }
 
                     if (ranked.isEmpty() && onlineResults.isEmpty()) {
-                        item(key = "modal_empty") {
+                        item(key = "modal_empty", contentType = "modal_empty") {
                             Text(
                                 text = "Keine passenden Lebensmittel gefunden.",
                                 style = MaterialTheme.typography.bodyMedium,
@@ -238,7 +252,7 @@ fun FoodSelectModal(
                             )
                         }
                     } else {
-                        items(ranked, key = { it.id }) { product ->
+                        items(ranked, key = { it.id }, contentType = { "modal_food_row" }) { product ->
                             ModalFoodRow(
                                 product = product,
                                 onSelect = {
@@ -258,7 +272,9 @@ fun FoodSelectModal(
                 val grams = gramsText.toIntOrNull()?.takeIf { it > 0 } ?: 0
                 val isValidGrams = grams > 0
                 val previewGrams = if (isValidGrams) grams else product.defaultServingG
-                val macros = NutritionCalculator.computeMacros(product, previewGrams)
+                val macros = remember(product, previewGrams) {
+                    NutritionCalculator.computeMacros(product, previewGrams)
+                }
 
                 GabelwurfCard {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -278,17 +294,12 @@ fun FoodSelectModal(
                     onSelectGrams = { gramsText = it.toString() }
                 )
 
-                OutlinedTextField(
-                    value = gramsText,
-                    onValueChange = { gramsText = it.filter { ch -> ch.isDigit() } },
-                    label = { Text("Menge in Gramm") },
+                GramsStepperField(
+                    gramsText = gramsText,
+                    onGramsTextChange = { gramsText = it },
+                    stepGrams = if (product.defaultServingG <= 25) 5 else 10,
                     isError = !isValidGrams,
-                    supportingText = if (!isValidGrams) {
-                        { Text("Bitte mindestens 1 g eingeben.") }
-                    } else null,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    supportingText = if (!isValidGrams) "Bitte mindestens 1 g eingeben." else null
                 )
 
                 ExposedDropdownMenuBox(
@@ -351,6 +362,15 @@ private fun ModalFoodRow(
     onToggleFavorite: (() -> Unit)?,
     onEdit: (() -> Unit)?
 ) {
+    val subtitle = remember(product.brand, product.kcalPer100g, product.servingUnitLabel, product.defaultServingG) {
+        buildString {
+            if (!product.brand.isNullOrBlank()) append("${product.brand} · ")
+            append("${GermanNumberUtil.formatOneDecimal(product.kcalPer100g)} kcal/100g")
+            if (!product.servingUnitLabel.isNullOrBlank()) {
+                append(" · 1 ${product.servingUnitLabel} = ${product.defaultServingG} g")
+            }
+        }
+    }
     Column {
         Row(
             modifier = Modifier
@@ -367,13 +387,7 @@ private fun ModalFoodRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    buildString {
-                        if (!product.brand.isNullOrBlank()) append("${product.brand} · ")
-                        append("${GermanNumberUtil.formatOneDecimal(product.kcalPer100g)} kcal/100g")
-                        if (!product.servingUnitLabel.isNullOrBlank()) {
-                            append(" · 1 ${product.servingUnitLabel} = ${product.defaultServingG} g")
-                        }
-                    },
+                    text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -439,6 +453,104 @@ fun PortionQuickChips(
                 selected = selectedGrams == grams,
                 onClick = { onSelectGrams(grams) },
                 label = { Text(label, maxLines = 1) }
+            )
+        }
+    }
+}
+
+@Composable
+fun GramsStepperField(
+    gramsText: String,
+    onGramsTextChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    stepGrams: Int = 10,
+    isError: Boolean = false,
+    supportingText: String? = null
+) {
+    val haptic = LocalHapticFeedback.current
+    val focusManager = LocalFocusManager.current
+    val currentVal = gramsText.toIntOrNull() ?: 0
+
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(
+                onClick = {
+                    val next = (currentVal - stepGrams).coerceAtLeast(1)
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onGramsTextChange(next.toString())
+                },
+                enabled = currentVal > 1,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("grams_stepper_minus")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Remove,
+                    contentDescription = "Menge verringern",
+                    tint = if (currentVal > 1) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+
+            OutlinedTextField(
+                value = gramsText,
+                onValueChange = { onGramsTextChange(it.filter { ch -> ch.isDigit() }) },
+                suffix = {
+                    Text(
+                        text = "Gramm",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                },
+                isError = isError,
+                textStyle = MaterialTheme.typography.titleLarge.copy(
+                    textAlign = TextAlign.Center,
+                    fontWeight = FontWeight.Bold
+                ),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+
+            Surface(
+                onClick = {
+                    val next = (currentVal + stepGrams).coerceAtMost(9999)
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onGramsTextChange(next.toString())
+                },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("grams_stepper_plus")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Add,
+                    contentDescription = "Menge erhöhen",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+        }
+        if (!supportingText.isNullOrBlank()) {
+            Text(
+                text = supportingText,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 58.dp)
             )
         }
     }
@@ -546,12 +658,14 @@ fun EditEntryModal(
                     )
                 }
             } else {
-                val preview = NutritionCalculator.recalculateEntry(
-                    original = entry,
-                    linkedProduct = linkedProduct,
-                    newGrams = parsedGrams ?: entry.grams,
-                    newMeal = meal
-                )
+                val preview = remember(entry, linkedProduct, parsedGrams, meal) {
+                    NutritionCalculator.recalculateEntry(
+                        original = entry,
+                        linkedProduct = linkedProduct,
+                        newGrams = parsedGrams ?: entry.grams,
+                        newMeal = meal
+                    )
+                }
                 GabelwurfCard {
                     Text(
                         text = "${preview.kcal} kcal · P ${GermanNumberUtil.formatOneDecimal(preview.protein)}g · KH ${GermanNumberUtil.formatOneDecimal(preview.carbs)}g · F ${GermanNumberUtil.formatOneDecimal(preview.fat)}g",
@@ -567,17 +681,12 @@ fun EditEntryModal(
                         onSelectGrams = { gramsText = it.toString() }
                     )
                 }
-                OutlinedTextField(
-                    value = gramsText,
-                    onValueChange = { gramsText = it.filter { c -> c.isDigit() } },
-                    label = { Text("Menge (g) *") },
+                GramsStepperField(
+                    gramsText = gramsText,
+                    onGramsTextChange = { gramsText = it },
+                    stepGrams = if ((linkedProduct?.defaultServingG ?: 100) <= 25) 5 else 10,
                     isError = parsedGrams == null,
-                    supportingText = if (parsedGrams == null) {
-                        { Text("Bitte mindestens 1 g eingeben.") }
-                    } else null,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    supportingText = if (parsedGrams == null) "Bitte mindestens 1 g eingeben." else null
                 )
             }
 

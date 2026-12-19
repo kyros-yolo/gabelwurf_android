@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -53,8 +55,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -92,10 +98,16 @@ fun SettingsScreen(
     onDeleteDemoData: () -> Unit,
     onResetAllData: () -> Unit,
     onShowToast: (String) -> Unit,
+    listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) focusManager.clearFocus()
+    }
 
     var mealDropdownExpanded by remember { mutableStateOf(false) }
 
@@ -154,6 +166,7 @@ fun SettingsScreen(
     }
 
     LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxSize()
             .imePadding(),
@@ -161,7 +174,7 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         // 1. Allgemein & Darstellung
-        item(key = "section_general") {
+        item(key = "section_general", contentType = "settings_general") {
             Column {
                 IosSectionHeader("Allgemein & Darstellung")
                 GabelwurfCard {
@@ -275,7 +288,7 @@ fun SettingsScreen(
         }
 
         // 2. Ernährung & Richtwerte (Single source of truth via EditGoalsDialog)
-        item(key = "section_goals") {
+        item(key = "section_goals", contentType = "settings_goals") {
             Column {
                 IosSectionHeader("Ernährung & Richtwerte")
                 GabelwurfCard {
@@ -323,7 +336,7 @@ fun SettingsScreen(
         }
 
         // 3. KI & Chat
-        item(key = "section_ai") {
+        item(key = "section_ai", contentType = "settings_ai") {
             Column {
                 IosSectionHeader("KI & Chat (Optional)")
                 GabelwurfCard {
@@ -431,7 +444,7 @@ fun SettingsScreen(
         }
 
         // 4. Datenbank & Backup
-        item(key = "section_data_backup") {
+        item(key = "section_data_backup", contentType = "settings_backup") {
             Column {
                 IosSectionHeader("Datenbank & Backup")
                 GabelwurfCard {
@@ -468,7 +481,7 @@ fun SettingsScreen(
         }
 
         // 5. Demo-Daten
-        item(key = "section_demo") {
+        item(key = "section_demo", contentType = "settings_demo") {
             Column {
                 IosSectionHeader("Demo-Daten")
                 GabelwurfCard {
@@ -492,7 +505,7 @@ fun SettingsScreen(
         }
 
         // 6. Reset
-        item(key = "section_reset") {
+        item(key = "section_reset", contentType = "settings_reset") {
             Column {
                 IosSectionHeader("Zurücksetzen")
                 GabelwurfCard {
@@ -586,9 +599,14 @@ private fun PreferenceSwitchRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val haptic = LocalHapticFeedback.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clickable(role = Role.Switch) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onCheckedChange(!checked)
+            }
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
@@ -601,7 +619,7 @@ private fun PreferenceSwitchRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 

@@ -7,16 +7,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,14 +29,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BarChart
@@ -77,7 +71,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -85,6 +78,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -120,6 +114,7 @@ import com.example.ui.screens.SquadScreen
 import com.example.ui.state.AddSubTab
 import com.example.ui.state.GabelwurfViewModel
 import com.example.ui.state.MainTab
+import com.example.ui.state.ToastUndoAction
 import com.example.ui.theme.GabelwurfTheme
 import com.example.ui.theme.Tactile3DPalette
 import kotlinx.coroutines.launch
@@ -203,16 +198,44 @@ private fun GabelwurfAppContent(
     var editingMeasurement by remember { mutableStateOf<BodyMeasurement?>(null) }
     var showEditGoalsDialog by remember { mutableStateOf(false) }
 
+    val diaryListState = rememberLazyListState()
+    val analyticsListState = rememberLazyListState()
+    val squadListState = rememberLazyListState()
+    val settingsListState = rememberLazyListState()
+
+    val onTabSelected: (MainTab) -> Unit = { tab ->
+        if (tab == state.activeTab) {
+            scope.launch {
+                val targetState = when (tab) {
+                    MainTab.DIARY -> diaryListState
+                    MainTab.ANALYTICS -> analyticsListState
+                    MainTab.SQUAD -> squadListState
+                    MainTab.SETTINGS -> settingsListState
+                    MainTab.ADD -> null
+                }
+                targetState?.let {
+                    if (reducedMotion) it.scrollToItem(0) else it.animateScrollToItem(0)
+                }
+            }
+        } else {
+            viewModel.selectTab(tab)
+        }
+    }
+
     LaunchedEffect(Unit) {
         viewModel.toastEvents.collect { event ->
             snackbarHostState.currentSnackbarData?.dismiss()
             val result = snackbarHostState.showSnackbar(
                 message = event.message,
-                actionLabel = if (event.undoEntryId != null) undoLabel else null,
+                actionLabel = if (event.undoAction != null || event.undoEntryId != null) undoLabel else null,
                 duration = SnackbarDuration.Short
             )
-            if (result == SnackbarResult.ActionPerformed && event.undoEntryId != null) {
-                viewModel.undoLastEntry()
+            if (result == SnackbarResult.ActionPerformed) {
+                when (event.undoAction) {
+                    ToastUndoAction.RESTORE_DELETED -> viewModel.restoreLastDeletedEntry()
+                    ToastUndoAction.DELETE_ADDED -> viewModel.undoLastEntry()
+                    null -> if (event.undoEntryId != null) viewModel.undoLastEntry()
+                }
             }
         }
     }
@@ -240,7 +263,7 @@ private fun GabelwurfAppContent(
                     IosBottomTabBar(
                         activeTab = state.activeTab,
                         reducedMotion = reducedMotion,
-                        onSelectTab = viewModel::selectTab
+                        onSelectTab = onTabSelected
                     )
                 }
             }
@@ -261,7 +284,7 @@ private fun GabelwurfAppContent(
                             val isAdd = item.tab == MainTab.ADD
                             NavigationRailItem(
                                 selected = selected,
-                                onClick = { viewModel.selectTab(item.tab) },
+                                onClick = { onTabSelected(item.tab) },
                                 icon = {
                                     Icon(
                                         imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
@@ -315,25 +338,16 @@ private fun GabelwurfAppContent(
                                 CircularProgressIndicator()
                             }
                         } else {
-                            AnimatedContent(
-                                targetState = state.activeTab,
-                                transitionSpec = {
-                                    if (reducedMotion) {
-                                        fadeIn(snap()) togetherWith fadeOut(snap())
-                                    } else {
-                                        fadeIn(tween(150)) togetherWith fadeOut(tween(100))
-                                    }
-                                },
-                                modifier = Modifier.weight(1f),
-                                label = "MainTabTransition"
-                            ) { currentTab ->
-                                when (currentTab) {
+                            // Instant tab switching with zero fade lag and preserved scroll states
+                            Box(modifier = Modifier.weight(1f)) {
+                                when (state.activeTab) {
                                     MainTab.DIARY -> DiaryScreen(
                                         state = state,
                                         onShiftDate = viewModel::shiftDate,
                                         onSelectDate = viewModel::selectDate,
                                         onOpenFoodModal = { meal -> foodModalMeal = meal },
                                         onOpenEditEntry = { entry -> editingEntry = entry },
+                                        onDeleteEntry = viewModel::deleteDiaryEntry,
                                         onShareMeal = { meal ->
                                             val shareUrl = viewModel.buildShareMealUrl(meal)
                                             if (shareUrl != null) {
@@ -370,6 +384,7 @@ private fun GabelwurfAppContent(
                                         },
                                         onDeleteActivity = viewModel::deleteActivity,
                                         onCreateDemoWeek = viewModel::createDemoWeek,
+                                        listState = diaryListState,
                                         modifier = Modifier.fillMaxSize()
                                     )
 
@@ -393,6 +408,7 @@ private fun GabelwurfAppContent(
                                         },
                                         onCreateDemoWeek = viewModel::createDemoWeek,
                                         onDeleteDemoData = viewModel::deleteDemoData,
+                                        listState = analyticsListState,
                                         modifier = Modifier.fillMaxSize()
                                     )
 
@@ -437,6 +453,7 @@ private fun GabelwurfAppContent(
                                         onCheerMember = viewModel::cheerSquadMember,
                                         onRemoveMember = viewModel::removeSquadMember,
                                         onShowToast = viewModel::emitToast,
+                                        listState = squadListState,
                                         modifier = Modifier.fillMaxSize()
                                     )
 
@@ -456,6 +473,7 @@ private fun GabelwurfAppContent(
                                         onDeleteDemoData = viewModel::deleteDemoData,
                                         onResetAllData = viewModel::resetAllUserData,
                                         onShowToast = viewModel::emitToast,
+                                        listState = settingsListState,
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 }
@@ -471,7 +489,7 @@ private fun GabelwurfAppContent(
         FoodSelectModal(
             initialMeal = meal,
             products = state.products,
-            entries = state.entries,
+            recentUsage = state.recentProductUsage,
             onlineResults = state.onlineSearchResults,
             isSearchingOnline = state.isSearchingOnline,
             onSearchOnline = viewModel::searchOnlineFoods,
@@ -490,8 +508,8 @@ private fun GabelwurfAppContent(
     }
 
     editingEntry?.let { entry ->
-        val linkedProduct = remember(entry.productId, state.products) {
-            entry.productId?.let { pid -> state.products.firstOrNull { it.id == pid } }
+        val linkedProduct = remember(entry.productId, state.productById) {
+            entry.productId?.let { pid -> state.productById[pid] }
         }
         EditEntryModal(
             entry = entry,
@@ -613,7 +631,7 @@ private fun IosBottomTabBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 60.dp)
+                    .heightIn(min = 64.dp)
                     .padding(horizontal = 4.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
@@ -623,23 +641,24 @@ private fun IosBottomTabBar(
                     if (item.tab == MainTab.ADD) {
                         val interactionSource = remember { MutableInteractionSource() }
                         val isPressed by interactionSource.collectIsPressedAsState()
-                        val pressOffset by animateDpAsState(
-                            targetValue = if (isPressed) 3.dp else 0.dp,
+                        val pressOffsetPx = with(LocalDensity.current) { 3.5.dp.toPx() }
+                        val pressProgress by animateFloatAsState(
+                            targetValue = if (isPressed) 1f else 0f,
                             animationSpec = if (reducedMotion) snap() else spring(
                                 dampingRatio = Spring.DampingRatioMediumBouncy,
-                                stiffness = 950f
+                                stiffness = 980f
                             ),
-                            label = "CenterAddPressOffset"
+                            label = "CenterAddPressProgress"
                         )
                         val iconScale by animateFloatAsState(
                             targetValue = when {
-                                isPressed -> 0.94f
-                                selected -> 1.07f
+                                isPressed -> 0.93f
+                                selected -> 1.06f
                                 else -> 1f
                             },
                             animationSpec = if (reducedMotion) snap() else spring(
                                 dampingRatio = Spring.DampingRatioMediumBouncy,
-                                stiffness = 600f
+                                stiffness = 620f
                             ),
                             label = "CenterAddScale"
                         )
@@ -647,7 +666,7 @@ private fun IosBottomTabBar(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 48.dp)
+                                .heightIn(min = 56.dp)
                                 .semantics { contentDescription = item.tab.labelDe }
                                 .clickable(
                                     interactionSource = interactionSource,
@@ -661,10 +680,10 @@ private fun IosBottomTabBar(
                                 .testTag("nav_${item.tab.route}"),
                             contentAlignment = Alignment.Center
                         ) {
-                            val pillShape = RoundedCornerShape(16.dp)
-                            val faceColor = if (selected) Tactile3DPalette.CenterAddFaceSelected else Tactile3DPalette.CenterAddFace
+                            val faceBrush = if (selected) Tactile3DPalette.CenterAddBrushSelected else Tactile3DPalette.CenterAddBrush
                             val lipColor = Tactile3DPalette.CenterAddLip
                             val borderColor = if (selected) Tactile3DPalette.CenterAddBorderSelected else Tactile3DPalette.CenterAddBorder
+                            val iconColor = Tactile3DPalette.CenterAddIcon
 
                             Box(
                                 modifier = Modifier
@@ -672,38 +691,40 @@ private fun IosBottomTabBar(
                                         scaleX = iconScale
                                         scaleY = iconScale
                                     }
-                                    .width(58.dp)
-                                    .height(44.dp)
+                                    .width(50.dp)
+                                    .height(54.dp)
                             ) {
+                                // Round tactile 3D bottom lip
                                 Box(
                                     modifier = Modifier
-                                        .matchParentSize()
-                                        .padding(top = 3.5.dp)
-                                        .clip(pillShape)
-                                        .background(lipColor)
+                                        .size(50.dp)
+                                        .align(Alignment.BottomCenter)
+                                        .background(lipColor, CircleShape)
                                 )
+                                // Round tactile 3D gradient face
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(40.5.dp)
-                                        .offset(y = pressOffset)
-                                        .clip(pillShape)
-                                        .background(faceColor)
-                                        .border(1.dp, borderColor, pillShape),
+                                        .size(50.dp)
+                                        .align(Alignment.TopCenter)
+                                        .graphicsLayer {
+                                            translationY = pressProgress * pressOffsetPx
+                                        }
+                                        .background(faceBrush, CircleShape)
+                                        .border(1.dp, borderColor, CircleShape),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Canvas(modifier = Modifier.size(24.dp)) {
-                                        val stroke = 3.4.dp.toPx()
+                                    Canvas(modifier = Modifier.size(22.dp)) {
+                                        val stroke = 3.5.dp.toPx()
                                         val half = size.minDimension / 2f
                                         drawLine(
-                                            color = Color.White,
+                                            color = iconColor,
                                             start = Offset(half, 1.dp.toPx()),
                                             end = Offset(half, size.height - 1.dp.toPx()),
                                             strokeWidth = stroke,
                                             cap = StrokeCap.Round
                                         )
                                         drawLine(
-                                            color = Color.White,
+                                            color = iconColor,
                                             start = Offset(1.dp.toPx(), half),
                                             end = Offset(size.width - 1.dp.toPx(), half),
                                             strokeWidth = stroke,
@@ -714,22 +735,29 @@ private fun IosBottomTabBar(
                             }
                         }
                     } else {
+                        val interactionSource = remember { MutableInteractionSource() }
+                        val isPressed by interactionSource.collectIsPressedAsState()
                         val tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                         val iconScale by animateFloatAsState(
-                            targetValue = if (selected) 1.12f else 1.0f,
+                            targetValue = when {
+                                isPressed -> 0.88f
+                                selected -> 1.1f
+                                else -> 1.0f
+                            },
                             animationSpec = if (reducedMotion) snap() else spring(
                                 dampingRatio = Spring.DampingRatioMediumBouncy,
-                                stiffness = 620f
+                                stiffness = 750f
                             ),
                             label = "TabIconBounce_${item.tab.route}"
                         )
                         Column(
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 48.dp)
+                                .heightIn(min = 52.dp)
                                 .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
+                                    interactionSource = interactionSource,
                                     indication = ripple(bounded = false, radius = 28.dp),
+                                    role = Role.Tab,
                                     onClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         onSelectTab(item.tab)

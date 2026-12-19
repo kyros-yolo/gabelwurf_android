@@ -1,6 +1,7 @@
 package com.example.ui.state
 
 import android.app.Application
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
@@ -44,6 +45,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -75,17 +77,25 @@ enum class AddSubTab(val labelDe: String) {
     }
 }
 
+enum class ToastUndoAction {
+    DELETE_ADDED,
+    RESTORE_DELETED
+}
+
 data class ToastEvent(
     val id: String = UUID.randomUUID().toString(),
     val message: String,
-    val undoEntryId: String? = null
+    val undoEntryId: String? = null,
+    val undoAction: ToastUndoAction? = if (undoEntryId != null) ToastUndoAction.DELETE_ADDED else null
 )
 
+@Immutable
 data class TimeSnapshot(
     val todayKey: String = DateUtil.todayKey(),
     val hourOfDay: Int = DateUtil.currentHourOfDay()
 )
 
+@Immutable
 data class GabelwurfUiState(
     val isLoading: Boolean = true,
     val todayKey: String = DateUtil.todayKey(),
@@ -96,6 +106,8 @@ data class GabelwurfUiState(
     val detectedMealForNow: MealType = DateUtil.detectMealForHour(),
     val currentGreeting: String = DateUtil.greetingForHour(),
     val products: List<FoodProduct> = emptyList(),
+    val productById: Map<String, FoodProduct> = emptyMap(),
+    val recentProductUsage: Map<String, Long> = emptyMap(),
     val entries: List<DiaryEntry> = emptyList(),
     val bodyMeasurements: List<BodyMeasurement> = emptyList(),
     val activities: List<ActivityEntry> = emptyList(),
@@ -120,16 +132,21 @@ data class GabelwurfUiState(
     val pendingBundleImport: SharedMealBundle? = null
 )
 
-private data class CoreDataBundle(
+private data class ProductsBundle(
     val products: List<FoodProduct>,
+    val productById: Map<String, FoodProduct>
+)
+
+private data class AnalyticsSourceBundle(
     val entries: List<DiaryEntry>,
+    val recentProductUsage: Map<String, Long>,
     val measurements: List<BodyMeasurement>,
     val activities: List<ActivityEntry>,
     val goals: DailyGoals
 )
 
 private data class ComputedAnalyticsBundle(
-    val core: CoreDataBundle,
+    val source: AnalyticsSourceBundle,
     val selectedDateKey: String,
     val todayKey: String,
     val includeActivityInRing: Boolean,
@@ -208,53 +225,70 @@ class GabelwurfViewModel(
 
     private var undoTimerJob: Job? = null
     private val lastUndoId = MutableStateFlow<String?>(null)
+    private val lastDeletedEntry = MutableStateFlow<DiaryEntry?>(null)
 
-    private val coreBundleFlow = combine(
-        repository.productsFlow,
-        repository.diaryEntriesFlow,
+    // Product favorites/edits NEVER trigger daily summary, 7-day analytics, or TDEE recomputation
+    private val productsBundleFlow = repository.productsFlow
+        .map { list ->
+            val map = HashMap<String, FoodProduct>(list.size)
+            for (p in list) map[p.id] = p
+            ProductsBundle(products = list, productById = map)
+        }
+        .flowOn(Dispatchers.Default)
+
+    private val entriesWithUsageFlow = repository.diaryEntriesFlow
+        .map { entries -> entries to NutritionCalculator.buildRecentUsageMap(entries) }
+        .flowOn(Dispatchers.Default)
+
+    private val analyticsSourceFlow = combine(
+        entriesWithUsageFlow,
         repository.bodyMeasurementsFlow,
         repository.activitiesFlow,
         repository.goalsFlow
-    ) { products, entries, measurements, activities, goals ->
-        CoreDataBundle(products, entries, measurements, activities, goals)
+    ) { (entries, recentUsage), measurements, activities, goals ->
+        AnalyticsSourceBundle(entries, recentUsage, measurements, activities, goals)
     }.flowOn(Dispatchers.Default)
 
     private val includeActivityFlow = repository.preferencesFlow
-        .combine(timeSnapshotFlow) { prefs, _ -> prefs.includeActivityInRing }
+        .map { it.includeActivityInRing }
         .distinctUntilChanged()
 
-    // Heavy calculations only run when underlying data, selected date, day/midnight, or activity setting changes!
+    private val todayKeyFlow = timeSnapshotFlow
+        .map { it.todayKey }
+        .distinctUntilChanged()
+
+    // Heavy calculations only run when underlying diary/activity/body/goal data, selected date, day/midnight, or activity setting changes!
     private val computedAnalyticsFlow = combine(
-        coreBundleFlow,
+        analyticsSourceFlow,
         selectedDateKeyFlow,
-        timeSnapshotFlow,
+        todayKeyFlow,
         includeActivityFlow
-    ) { core, selectedDate, time, includeActivity ->
+    ) { source, selectedDate, todayKey, includeActivity ->
         val dailySummary = NutritionCalculator.computeDailySummary(
             dateKey = selectedDate,
-            entries = core.entries,
-            activities = core.activities,
-            goals = core.goals,
+            entries = source.entries,
+            activities = source.activities,
+            goals = source.goals,
             includeActivityInRing = includeActivity
         )
         val analytics = NutritionCalculator.computeSevenDayAnalytics(
-            todayKey = time.todayKey,
-            entries = core.entries,
-            activities = core.activities,
-            measurements = core.measurements,
-            goals = core.goals
+            todayKey = todayKey,
+            entries = source.entries,
+            activities = source.activities,
+            measurements = source.measurements,
+            goals = source.goals
         )
         val tdee = NutritionCalculator.computeAdaptiveTdee(
-            todayKey = time.todayKey,
-            measurements = core.measurements,
-            entries = core.entries,
-            activities = core.activities,
-            goals = core.goals
+            todayKey = todayKey,
+            measurements = source.measurements,
+            entries = source.entries,
+            activities = source.activities,
+            goals = source.goals
         )
         ComputedAnalyticsBundle(
-            core = core,
+            source = source,
             selectedDateKey = selectedDate,
-            todayKey = time.todayKey,
+            todayKey = todayKey,
             includeActivityInRing = includeActivity,
             dailySummary = dailySummary,
             sevenDayAnalytics = analytics,
@@ -321,11 +355,12 @@ class GabelwurfViewModel(
     }
 
     val uiState: StateFlow<GabelwurfUiState> = combine(
+        productsBundleFlow,
         computedAnalyticsFlow,
         settingsBundleFlow,
         uiMetaFlow,
         transientAsyncFlow
-    ) { computed, settings, meta, async ->
+    ) { productsBundle, computed, settings, meta, async ->
         val defaultMeal = DateUtil.resolveMealMode(
             settings.preferences.defaultMealMode,
             meta.timeSnapshot.hourOfDay
@@ -341,11 +376,13 @@ class GabelwurfViewModel(
             preferredMealForAdd = meta.preferredMeal ?: defaultMeal,
             detectedMealForNow = detectedNow,
             currentGreeting = greeting,
-            products = computed.core.products,
-            entries = computed.core.entries,
-            bodyMeasurements = computed.core.measurements,
-            activities = computed.core.activities,
-            goals = computed.core.goals,
+            products = productsBundle.products,
+            productById = productsBundle.productById,
+            recentProductUsage = computed.source.recentProductUsage,
+            entries = computed.source.entries,
+            bodyMeasurements = computed.source.measurements,
+            activities = computed.source.activities,
+            goals = computed.source.goals,
             preferences = settings.preferences,
             chatMessages = settings.chatMessages,
             chatAutoAdd = settings.chatAutoAdd,
@@ -635,8 +672,23 @@ class GabelwurfViewModel(
 
     fun deleteDiaryEntry(entryId: String) {
         viewModelScope.launch {
+            val existing = uiState.value.entries.firstOrNull { it.id == entryId }
             repository.deleteDiaryEntry(entryId)
-            emitToast("Eintrag gelöscht")
+            if (existing != null) {
+                emitRestoreUndoToast("„${existing.name}“ gelöscht", existing)
+            } else {
+                emitToast("Eintrag gelöscht")
+            }
+        }
+    }
+
+    fun restoreLastDeletedEntry() {
+        val entry = lastDeletedEntry.value ?: return
+        lastDeletedEntry.value = null
+        undoTimerJob?.cancel()
+        viewModelScope.launch {
+            repository.upsertDiaryEntry(entry)
+            emitToast("Eintrag wiederhergestellt")
         }
     }
 
@@ -1127,12 +1179,38 @@ class GabelwurfViewModel(
 
     private fun emitUndoToast(message: String, entryId: String) {
         lastUndoId.value = entryId
+        lastDeletedEntry.value = null
         undoTimerJob?.cancel()
         undoTimerJob = viewModelScope.launch {
-            _toastEvents.emit(ToastEvent(message = message, undoEntryId = entryId))
+            _toastEvents.emit(
+                ToastEvent(
+                    message = message,
+                    undoEntryId = entryId,
+                    undoAction = ToastUndoAction.DELETE_ADDED
+                )
+            )
             delay(4200)
             if (lastUndoId.value == entryId) {
                 lastUndoId.value = null
+            }
+        }
+    }
+
+    private fun emitRestoreUndoToast(message: String, entry: DiaryEntry) {
+        lastDeletedEntry.value = entry
+        lastUndoId.value = null
+        undoTimerJob?.cancel()
+        undoTimerJob = viewModelScope.launch {
+            _toastEvents.emit(
+                ToastEvent(
+                    message = message,
+                    undoEntryId = entry.id,
+                    undoAction = ToastUndoAction.RESTORE_DELETED
+                )
+            )
+            delay(4500)
+            if (lastDeletedEntry.value?.id == entry.id) {
+                lastDeletedEntry.value = null
             }
         }
     }
