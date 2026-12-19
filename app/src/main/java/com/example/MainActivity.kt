@@ -1,7 +1,9 @@
 package com.example
 
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.view.HapticFeedbackConstants
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -78,9 +80,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -90,6 +94,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -126,6 +131,8 @@ import com.example.ui.state.AddSubTab
 import com.example.ui.state.GabelwurfViewModel
 import com.example.ui.state.MainTab
 import com.example.ui.state.ToastUndoAction
+import com.example.ui.theme.AquaCyan
+import com.example.ui.theme.AquaMint
 import com.example.ui.theme.GabelwurfTheme
 import com.example.ui.theme.Tactile3DPalette
 import kotlinx.coroutines.delay
@@ -137,6 +144,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        enableHighRefreshRate()
         handleIntent(intent)
 
         setContent {
@@ -146,7 +154,32 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        enableHighRefreshRate()
         viewModel.refreshTimeSnapshot()
+    }
+
+    private fun enableHighRefreshRate() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        val currentDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            display
+        } else {
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay
+        } ?: return
+        val activeMode = currentDisplay.mode ?: return
+        val bestMode = currentDisplay.supportedModes
+            .asSequence()
+            .filter {
+                it.physicalWidth == activeMode.physicalWidth &&
+                    it.physicalHeight == activeMode.physicalHeight
+            }
+            .maxByOrNull { it.refreshRate }
+            ?: return
+        if (bestMode.modeId != window.attributes.preferredDisplayModeId && bestMode.refreshRate > 60.5f) {
+            window.attributes = window.attributes.apply {
+                preferredDisplayModeId = bestMode.modeId
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -683,6 +716,9 @@ private fun KeepAliveTabSlot(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .graphicsLayer {
+                alpha = if (active) 1f else 0f
+            }
             .layout { measurable, constraints ->
                 val placeable = measurable.measure(constraints)
                 if (active) {
@@ -706,6 +742,7 @@ private fun IosBottomTabBar(
     onSelectTab: (MainTab) -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
     val currentOnSelectTab by rememberUpdatedState(onSelectTab)
 
@@ -721,7 +758,7 @@ private fun IosBottomTabBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 66.dp)
+                    .heightIn(min = 68.dp)
                     .padding(horizontal = 4.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
@@ -735,39 +772,55 @@ private fun IosBottomTabBar(
                     if (item.tab == MainTab.ADD) {
                         val interactionSource = remember { MutableInteractionSource() }
                         val isPressed by interactionSource.collectIsPressedAsState()
-                        val lipTravelPx = with(LocalDensity.current) { 6.2.dp.toPx() }
+                        val lipTravelPx = with(LocalDensity.current) { 7.dp.toPx() }
                         val tapPulse = remember { Animatable(0f) }
-                        val plusRotation = remember { Animatable(0f) }
+                        val releasePop = remember { Animatable(0f) }
+                        val haloProgress = remember { Animatable(0f) }
                         val effectivePress = isFingerDown || isPressed
 
                         val holdProgress by animateFloatAsState(
                             targetValue = if (effectivePress) 1f else 0f,
                             animationSpec = if (reducedMotion) snap() else spring(
-                                dampingRatio = 0.58f,
-                                stiffness = if (effectivePress) 1500f else 680f
+                                dampingRatio = if (effectivePress) 0.68f else 0.44f,
+                                stiffness = if (effectivePress) 680f else 190f
                             ),
                             label = "CenterAddHoldDepth"
                         )
 
-                        fun triggerPlusPressFeedback() {
+                        fun triggerPlusReleasePop() {
                             if (!reducedMotion) {
                                 scope.launch {
+                                    tapPulse.stop()
                                     tapPulse.snapTo(1f)
                                     tapPulse.animateTo(
                                         targetValue = 0f,
                                         animationSpec = spring(
-                                            dampingRatio = 0.52f,
-                                            stiffness = 460f
+                                            dampingRatio = 0.42f,
+                                            stiffness = 185f
                                         )
                                     )
                                 }
                                 scope.launch {
-                                    plusRotation.animateTo(
-                                        targetValue = plusRotation.targetValue + 90f,
+                                    releasePop.stop()
+                                    releasePop.snapTo(0f)
+                                    releasePop.animateTo(
+                                        targetValue = 1f,
+                                        animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing)
+                                    )
+                                    releasePop.animateTo(
+                                        targetValue = 0f,
                                         animationSpec = spring(
-                                            dampingRatio = 0.62f,
-                                            stiffness = 520f
+                                            dampingRatio = 0.42f,
+                                            stiffness = 165f
                                         )
+                                    )
+                                }
+                                scope.launch {
+                                    haloProgress.stop()
+                                    haloProgress.snapTo(0f)
+                                    haloProgress.animateTo(
+                                        targetValue = 1f,
+                                        animationSpec = tween(durationMillis = 560, easing = FastOutSlowInEasing)
                                     )
                                 }
                             }
@@ -776,27 +829,31 @@ private fun IosBottomTabBar(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 58.dp)
+                                .heightIn(min = 60.dp)
                                 .semantics { contentDescription = item.tab.labelDe }
                                 .pointerInput(item.tab) {
                                     awaitEachGesture {
                                         awaitFirstDown(requireUnconsumed = false)
                                         isFingerDown = true
+                                        view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                                         if (!currentSelected) {
                                             firedOnDown = true
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            // Switch destination immediately BEFORE any animation frame starts
                                             currentOnSelectTab(item.tab)
-                                            scope.launch {
-                                                withFrameNanos { }
-                                                triggerPlusPressFeedback()
-                                            }
                                         } else {
                                             firedOnDown = false
-                                            triggerPlusPressFeedback()
                                         }
                                         val up = waitForUpOrCancellation()
                                         isFingerDown = false
-                                        if (up == null) firedOnDown = false
+                                        if (up != null) {
+                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                            scope.launch {
+                                                withFrameNanos { }
+                                                triggerPlusReleasePop()
+                                            }
+                                        } else {
+                                            firedOnDown = false
+                                        }
                                     }
                                 }
                                 .clickable(
@@ -807,11 +864,12 @@ private fun IosBottomTabBar(
                                         if (firedOnDown) {
                                             firedOnDown = false
                                         } else {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                                             currentOnSelectTab(item.tab)
                                             scope.launch {
                                                 withFrameNanos { }
-                                                triggerPlusPressFeedback()
+                                                withFrameNanos { }
+                                                triggerPlusReleasePop()
                                             }
                                         }
                                     }
@@ -827,42 +885,73 @@ private fun IosBottomTabBar(
                             Box(
                                 modifier = Modifier
                                     .width(50.dp)
-                                    .height(57.dp)
+                                    .height(59.dp)
+                                    .drawBehind {
+                                        val p = haloProgress.value
+                                        if (p > 0f && p < 1f && !reducedMotion) {
+                                            val fade = (1f - p) * (1f - p)
+                                            val baseR = 25.dp.toPx()
+                                            val ringR = baseR + p * 12.dp.toPx()
+                                            val center = Offset(size.width / 2f, baseR + (lipTravelPx * 0.45f))
+                                            drawCircle(
+                                                color = AquaMint.copy(alpha = fade * 0.30f),
+                                                radius = ringR,
+                                                center = center
+                                            )
+                                            drawCircle(
+                                                color = AquaCyan.copy(alpha = fade * 0.85f),
+                                                radius = ringR,
+                                                center = center,
+                                                style = Stroke(width = (3.dp.toPx() * (1f - p * 0.6f)).coerceAtLeast(1f))
+                                            )
+                                        }
+                                    }
                             ) {
-                                // Deep round tactile 3D bottom lip (socket)
+                                // Deep sculpted round tactile 3D bottom lip (socket)
                                 Box(
                                     modifier = Modifier
                                         .size(50.dp)
                                         .align(Alignment.BottomCenter)
                                         .background(lipColor, CircleShape)
                                 )
-                                // Round tactile 3D face that plunges deeply into the socket on press
+                                // Round tactile 3D face that plunges deeply into the socket & rebounds with a silky pop
                                 Box(
                                     modifier = Modifier
                                         .size(50.dp)
                                         .align(Alignment.TopCenter)
                                         .graphicsLayer {
                                             val depth = maxOf(holdProgress, tapPulse.value).coerceIn(0f, 1.08f)
+                                            val pop = releasePop.value
                                             translationY = depth * lipTravelPx
                                             if (!reducedMotion) {
-                                                // Subtle mechanical cushion squash as it bottoms out
-                                                scaleX = 1f + depth * 0.025f
-                                                scaleY = 1f - depth * 0.03f
+                                                // Physical squash on bottom-out + gratifying elastic overshoot pop
+                                                scaleX = 1f + depth * 0.055f + pop * 0.075f
+                                                scaleY = 1f - depth * 0.075f + pop * 0.075f
                                             }
                                         }
                                         .background(faceBrush, CircleShape)
-                                        .border(1.dp, borderColor, CircleShape),
+                                        .border(1.2.dp, borderColor, CircleShape),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    // Subtle depressed shadow tint drawn only in draw phase
+                                    // Ambient depression shade (draw-phase only)
                                     Box(
                                         modifier = Modifier
                                             .matchParentSize()
                                             .graphicsLayer {
                                                 val depth = maxOf(holdProgress, tapPulse.value).coerceIn(0f, 1f)
-                                                alpha = depth * 0.14f
+                                                alpha = depth * 0.18f
                                             }
                                             .background(Color.Black, CircleShape)
+                                    )
+                                    // Crisp aqua sheen flash on release pop (draw-phase only)
+                                    Box(
+                                        modifier = Modifier
+                                            .matchParentSize()
+                                            .graphicsLayer {
+                                                val p = haloProgress.value
+                                                alpha = if (p > 0f && p < 1f && !reducedMotion) (1f - p) * 0.28f else 0f
+                                            }
+                                            .background(Color.White, CircleShape)
                                     )
                                     Canvas(
                                         modifier = Modifier
@@ -870,10 +959,10 @@ private fun IosBottomTabBar(
                                             .graphicsLayer {
                                                 if (!reducedMotion) {
                                                     val depth = maxOf(holdProgress, tapPulse.value).coerceIn(0f, 1f)
-                                                    val iconScale = 1f - (depth * 0.12f)
+                                                    val pop = releasePop.value
+                                                    val iconScale = (1f - (depth * 0.16f) + (pop * 0.14f)).coerceIn(0.76f, 1.24f)
                                                     scaleX = iconScale
                                                     scaleY = iconScale
-                                                    rotationZ = plusRotation.value
                                                 }
                                             }
                                     ) {
@@ -903,15 +992,16 @@ private fun IosBottomTabBar(
                             if (!reducedMotion) {
                                 scope.launch {
                                     popScale.stop()
+                                    // Slower, silkier swell & settle (~650ms total) rendered strictly after page switch
                                     popScale.animateTo(
-                                        targetValue = 1.24f,
-                                        animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing)
+                                        targetValue = 1.30f,
+                                        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
                                     )
                                     popScale.animateTo(
                                         targetValue = 1f,
                                         animationSpec = spring(
-                                            dampingRatio = 0.72f,
-                                            stiffness = 520f
+                                            dampingRatio = 0.62f,
+                                            stiffness = 150f
                                         )
                                     )
                                 }
@@ -934,8 +1024,10 @@ private fun IosBottomTabBar(
                                         if (!currentSelected) {
                                             firedOnDown = true
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            // Switch destination synchronously BEFORE icon pop animation starts
                                             currentOnSelectTab(item.tab)
                                             scope.launch {
+                                                withFrameNanos { }
                                                 withFrameNanos { }
                                                 triggerIconPop()
                                             }
@@ -962,6 +1054,7 @@ private fun IosBottomTabBar(
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             currentOnSelectTab(item.tab)
                                             scope.launch {
+                                                withFrameNanos { }
                                                 withFrameNanos { }
                                                 triggerIconPop()
                                             }

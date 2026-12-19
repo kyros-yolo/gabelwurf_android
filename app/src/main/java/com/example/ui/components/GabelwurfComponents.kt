@@ -7,6 +7,7 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -36,13 +37,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -54,8 +58,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,6 +82,25 @@ import com.example.ui.theme.Tactile3DPalette
 import kotlin.math.abs
 
 val LocalReducedMotion = staticCompositionLocalOf { false }
+
+/**
+ * Clears input focus when scrolling starts without subscribing the enclosing screen
+ * to `listState.isScrollInProgress` recompositions.
+ */
+@Composable
+fun ClearFocusOnScrollEffect(listState: LazyListState) {
+    val focusManager = LocalFocusManager.current
+    val view = LocalView.current
+    LaunchedEffect(listState, focusManager, view) {
+        snapshotFlow { listState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collect { scrolling ->
+                if (scrolling && view.findFocus() != null) {
+                    focusManager.clearFocus()
+                }
+            }
+    }
+}
 
 enum class Tactile3DButtonStyle {
     PRIMARY_DARK,
@@ -352,45 +378,51 @@ fun CalorieHeroCard(
                     modifier = Modifier.size(118.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Canvas(modifier = Modifier.size(114.dp)) {
-                        val strokePx = 11.dp.toPx()
-                        val glowStrokePx = 17.dp.toPx()
-                        val diameter = size.minDimension - strokePx
-                        val topLeft = Offset(strokePx / 2f, strokePx / 2f)
-                        val arcSize = Size(diameter, diameter)
-                        val stroke = Stroke(width = strokePx, cap = StrokeCap.Round)
-                        val glowStroke = Stroke(width = glowStrokePx, cap = StrokeCap.Round)
-                        val sweep = sweepState.value
-                        drawArc(
-                            color = trackColor,
-                            startAngle = -90f,
-                            sweepAngle = 360f,
-                            useCenter = false,
-                            topLeft = topLeft,
-                            size = arcSize,
-                            style = stroke
-                        )
-                        if (sweep > 1f) {
-                            drawArc(
-                                brush = glowBrush,
-                                startAngle = -90f,
-                                sweepAngle = sweep,
-                                useCenter = false,
-                                topLeft = topLeft,
-                                size = arcSize,
-                                style = glowStroke
-                            )
-                        }
-                        drawArc(
-                            brush = ringBrush,
-                            startAngle = -90f,
-                            sweepAngle = sweep,
-                            useCenter = false,
-                            topLeft = topLeft,
-                            size = arcSize,
-                            style = stroke
-                        )
-                    }
+                    Spacer(
+                        modifier = Modifier
+                            .size(114.dp)
+                            .drawWithCache {
+                                val strokePx = 11.dp.toPx()
+                                val glowStrokePx = 17.dp.toPx()
+                                val diameter = size.minDimension - strokePx
+                                val topLeft = Offset(strokePx / 2f, strokePx / 2f)
+                                val arcSize = Size(diameter, diameter)
+                                val stroke = Stroke(width = strokePx, cap = StrokeCap.Round)
+                                val glowStroke = Stroke(width = glowStrokePx, cap = StrokeCap.Round)
+                                onDrawBehind {
+                                    val sweep = sweepState.value
+                                    drawArc(
+                                        color = trackColor,
+                                        startAngle = -90f,
+                                        sweepAngle = 360f,
+                                        useCenter = false,
+                                        topLeft = topLeft,
+                                        size = arcSize,
+                                        style = stroke
+                                    )
+                                    if (sweep > 1f) {
+                                        drawArc(
+                                            brush = glowBrush,
+                                            startAngle = -90f,
+                                            sweepAngle = sweep,
+                                            useCenter = false,
+                                            topLeft = topLeft,
+                                            size = arcSize,
+                                            style = glowStroke
+                                        )
+                                    }
+                                    drawArc(
+                                        brush = ringBrush,
+                                        startAngle = -90f,
+                                        sweepAngle = sweep,
+                                        useCenter = false,
+                                        topLeft = topLeft,
+                                        size = arcSize,
+                                        style = stroke
+                                    )
+                                }
+                            }
+                    )
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         AnimatedKcalText(
                             targetValue = remainingAbs,

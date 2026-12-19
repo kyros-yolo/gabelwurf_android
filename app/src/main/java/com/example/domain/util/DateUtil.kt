@@ -1,9 +1,7 @@
 package com.example.domain.util
 
 import com.example.domain.model.MealType
-import java.text.NumberFormat
 import java.util.Calendar
-import java.util.Locale
 
 /**
  * High-performance date utility using pure integer Gregorian epoch-day math
@@ -195,16 +193,6 @@ object DateUtil {
 }
 
 object GermanNumberUtil {
-    private val oneDecimalFormat: ThreadLocal<NumberFormat> = ThreadLocal.withInitial {
-        NumberFormat.getNumberInstance(Locale.GERMANY).apply {
-            minimumFractionDigits = 0
-            maximumFractionDigits = 1
-        }
-    }
-    private val integerFormat: ThreadLocal<NumberFormat> = ThreadLocal.withInitial {
-        NumberFormat.getIntegerInstance(Locale.GERMANY)
-    }
-
     fun parseDecimal(input: String): Double? {
         val normalized = input.trim().replace(" ", "").replace(',', '.')
         return normalized.toDoubleOrNull()?.takeIf { it.isFinite() }
@@ -212,10 +200,41 @@ object GermanNumberUtil {
 
     fun formatOneDecimal(value: Double): String {
         val safe = if (value.isFinite()) value else 0.0
-        return oneDecimalFormat.get()?.format(safe) ?: "0"
+        val scaled = kotlin.math.round(safe * 10.0).toLong()
+        if (scaled == 0L) return "0"
+        val negative = scaled < 0L
+        val absScaled = if (negative) -scaled else scaled
+        val intPart = absScaled / 10L
+        val decPart = absScaled % 10L
+        val intStr = formatLongGrouped(intPart)
+        return when {
+            decPart == 0L && !negative -> intStr
+            decPart == 0L -> "-$intStr"
+            !negative -> "$intStr,$decPart"
+            else -> "-$intStr,$decPart"
+        }
     }
 
     fun formatInt(value: Int): String =
         if (value in -999..999) value.toString()
-        else integerFormat.get()?.format(value) ?: value.toString()
+        else if (value < 0) "-${formatLongGrouped(-(value.toLong()))}"
+        else formatLongGrouped(value.toLong())
+
+    private fun formatLongGrouped(absValue: Long): String {
+        val raw = absValue.toString()
+        val len = raw.length
+        if (len <= 3) return raw
+        val sb = StringBuilder(len + (len - 1) / 3)
+        val firstGroup = len % 3
+        if (firstGroup > 0) {
+            sb.append(raw, 0, firstGroup)
+        }
+        var i = firstGroup
+        while (i < len) {
+            if (sb.isNotEmpty()) sb.append('.')
+            sb.append(raw, i, i + 3)
+            i += 3
+        }
+        return sb.toString()
+    }
 }

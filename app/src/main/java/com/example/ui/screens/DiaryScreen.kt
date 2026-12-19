@@ -72,7 +72,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import kotlinx.coroutines.launch
@@ -87,6 +86,7 @@ import com.example.domain.model.MealType
 import com.example.domain.util.DateUtil
 import com.example.domain.util.GermanNumberUtil
 import com.example.ui.components.CalorieHeroCard
+import com.example.ui.components.ClearFocusOnScrollEffect
 import com.example.ui.components.GabelwurfCard
 import com.example.ui.components.IosHairlineDivider
 import com.example.ui.components.LocalReducedMotion
@@ -116,11 +116,8 @@ fun DiaryScreen(
     modifier: Modifier = Modifier
 ) {
     var showDatePicker by remember { mutableStateOf(false) }
-    val focusManager = LocalFocusManager.current
 
-    LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress) focusManager.clearFocus()
-    }
+    ClearFocusOnScrollEffect(listState)
 
     val dayActivities = remember(state.activities, state.selectedDateKey) {
         state.activities.filter { it.dateKey == state.selectedDateKey }
@@ -590,18 +587,20 @@ private fun MealSectionCard(
                             enableDismissFromStartToEnd = false,
                             enableDismissFromEndToStart = true,
                             backgroundContent = {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(MaterialTheme.colorScheme.error.copy(alpha = 0.9f))
-                                        .padding(horizontal = 20.dp),
-                                    contentAlignment = Alignment.CenterEnd
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.DeleteOutline,
-                                        contentDescription = "Eintrag löschen",
-                                        tint = MaterialTheme.colorScheme.onError
-                                    )
+                                if (dismissState.dismissDirection == SwipeToDismissBoxValue.EndToStart) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(MaterialTheme.colorScheme.error.copy(alpha = 0.9f))
+                                            .padding(horizontal = 20.dp),
+                                        contentAlignment = Alignment.CenterEnd
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.DeleteOutline,
+                                            contentDescription = "Eintrag löschen",
+                                            tint = MaterialTheme.colorScheme.onError
+                                        )
+                                    }
                                 }
                             }
                         ) {

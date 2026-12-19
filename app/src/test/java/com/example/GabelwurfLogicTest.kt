@@ -1,7 +1,9 @@
 package com.example
 
 import com.example.data.local.SeedDataProvider
+import com.example.data.remote.OpenFoodFactsClient
 import com.example.domain.logic.NutritionCalculator
+import com.example.ui.state.AddSubTab
 import com.example.domain.model.ActivityEntry
 import com.example.domain.model.BodyMeasurement
 import com.example.domain.model.DailyGoals
@@ -50,6 +52,20 @@ class GabelwurfLogicTest {
         assertNull(GermanNumberUtil.parseDecimal("NaN"))
         assertNull(GermanNumberUtil.parseDecimal("Infinity"))
         assertNull(GermanNumberUtil.parseDecimal("abc"))
+    }
+
+    @Test
+    fun `formatOneDecimal and formatInt match German formatting without ICU overhead`() {
+        assertEquals("0", GermanNumberUtil.formatOneDecimal(0.0))
+        assertEquals("0", GermanNumberUtil.formatOneDecimal(-0.02))
+        assertEquals("12", GermanNumberUtil.formatOneDecimal(12.0))
+        assertEquals("12,5", GermanNumberUtil.formatOneDecimal(12.5))
+        assertEquals("1.234,6", GermanNumberUtil.formatOneDecimal(1234.56))
+        assertEquals("-42,3", GermanNumberUtil.formatOneDecimal(-42.3))
+        assertEquals("999", GermanNumberUtil.formatInt(999))
+        assertEquals("1.000", GermanNumberUtil.formatInt(1000))
+        assertEquals("2.450", GermanNumberUtil.formatInt(2450))
+        assertEquals("-12.345", GermanNumberUtil.formatInt(-12345))
     }
 
     @Test
@@ -242,5 +258,31 @@ class GabelwurfLogicTest {
 
         val oatsTypo = search("haferfloken")
         assertTrue("haferfloken (1-typo) -> Haferflocken: $oatsTypo", oatsTypo.any { it.contains("Haferflocken", ignoreCase = true) })
+    }
+
+    @Test
+    fun `AddSubTab order matches Quick Add, Scanner, Suche, KI-Chat, Eigenes`() {
+        assertEquals(
+            listOf(
+                AddSubTab.QUICK_ADD,
+                AddSubTab.SCANNER,
+                AddSubTab.SEARCH,
+                AddSubTab.CHAT,
+                AddSubTab.CUSTOM
+            ),
+            AddSubTab.entries.toList()
+        )
+        assertEquals(AddSubTab.QUICK_ADD, AddSubTab.fromName(null))
+        assertEquals(AddSubTab.QUICK_ADD, AddSubTab.fromName("UNKNOWN"))
+    }
+
+    @Test
+    fun `OpenFoodFacts parseServingInfo extracts accurate grams and German labels`() {
+        assertEquals(45 to "1 Riegel (45 g)", OpenFoodFactsClient.parseServingInfo(45.0, "1 Riegel (45 g)"))
+        assertEquals(250 to "250 ml", OpenFoodFactsClient.parseServingInfo(null, "250 ml"))
+        assertEquals(43 to "1,5 oz", OpenFoodFactsClient.parseServingInfo(null, "1,5 oz"))
+        assertEquals(30 to "Portion (30 g)", OpenFoodFactsClient.parseServingInfo(30.0, null))
+        assertEquals(60 to "Packung (60 g)", OpenFoodFactsClient.parseServingInfo(null, null, productQuantity = 60.0))
+        assertEquals(100 to "Portion", OpenFoodFactsClient.parseServingInfo(null, null))
     }
 }

@@ -63,6 +63,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -82,6 +84,7 @@ import com.example.domain.model.FoodProduct
 import com.example.domain.model.MealType
 import com.example.domain.model.ParsedFoodItem
 import com.example.domain.util.GermanNumberUtil
+import com.example.ui.components.ClearFocusOnScrollEffect
 import com.example.ui.components.GabelwurfCard
 import com.example.ui.components.IosHairlineDivider
 import com.example.ui.components.Tactile3DButton
@@ -250,9 +253,7 @@ private fun SearchFoodSubTab(
     val focusManager = LocalFocusManager.current
     val listState = rememberLazyListState()
 
-    LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress) focusManager.clearFocus()
-    }
+    ClearFocusOnScrollEffect(listState)
 
     val localResults = remember(state.products, state.recentProductUsage, query, filterMode) {
         NutritionCalculator.rankProducts(state.products, state.recentProductUsage, query, filterMode)
@@ -526,52 +527,59 @@ private fun FoodListRow(
         }
     }
 
-    Column(
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    val dividerColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
+            .background(surfaceColor)
+            .drawBehind {
+                val stroke = 0.5.dp.toPx()
+                val y = size.height - stroke / 2f
+                drawLine(
+                    color = dividerColor,
+                    start = Offset(16.dp.toPx(), y),
+                    end = Offset(size.width, y),
+                    strokeWidth = stroke
+                )
+            }
+            .clickable(onClick = onSelect)
+            .padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onSelect)
-                .padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = product.name,
-                    style = MaterialTheme.typography.bodyLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (onEdit != null) {
-                IconButton(onClick = onEdit) {
-                    Icon(
-                        imageVector = Icons.Filled.Edit,
-                        contentDescription = "Eigenes Lebensmittel bearbeiten",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-            }
-            IconButton(onClick = onToggleFavorite) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = product.name,
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (onEdit != null) {
+            IconButton(onClick = onEdit) {
                 Icon(
-                    imageVector = if (product.isFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                    contentDescription = "Favorit umschalten",
-                    tint = if (product.isFavorite) CalorieWarning else MaterialTheme.colorScheme.onSurfaceVariant
+                    imageVector = Icons.Filled.Edit,
+                    contentDescription = "Eigenes Lebensmittel bearbeiten",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(19.dp)
                 )
             }
         }
-        IosHairlineDivider()
+        IconButton(onClick = onToggleFavorite) {
+            Icon(
+                imageVector = if (product.isFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                contentDescription = "Favorit umschalten",
+                tint = if (product.isFavorite) CalorieWarning else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 
@@ -629,9 +637,7 @@ fun AiChatSubTab(
             chatListState.animateScrollToItem(state.chatMessages.size - 1)
         }
     }
-    LaunchedEffect(chatListState.isScrollInProgress) {
-        if (chatListState.isScrollInProgress) focusManager.clearFocus()
-    }
+    ClearFocusOnScrollEffect(chatListState)
 
     Column(
         modifier = Modifier

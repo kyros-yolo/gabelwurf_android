@@ -70,6 +70,7 @@ import com.example.domain.model.AppPreferences
 import com.example.domain.model.AppThemeMode
 import com.example.domain.model.MealType
 import com.example.domain.util.GermanNumberUtil
+import com.example.ui.components.ClearFocusOnScrollEffect
 import com.example.ui.components.GabelwurfCard
 import com.example.ui.components.IosHairlineDivider
 import com.example.ui.components.IosSectionHeader
@@ -105,9 +106,7 @@ fun SettingsScreen(
     val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress) focusManager.clearFocus()
-    }
+    ClearFocusOnScrollEffect(listState)
 
     var mealDropdownExpanded by remember { mutableStateOf(false) }
 

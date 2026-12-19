@@ -66,15 +66,15 @@ enum class MainTab(val route: String, val labelDe: String) {
 }
 
 enum class AddSubTab(val labelDe: String) {
+    QUICK_ADD("Quick Add"),
+    SCANNER("Scanner"),
     SEARCH("Suche"),
     CHAT("KI-Chat"),
-    SCANNER("Scanner"),
-    QUICK_ADD("Quick Add"),
     CUSTOM("Eigenes");
 
     companion object {
         fun fromName(name: String?): AddSubTab =
-            entries.firstOrNull { it.name == name } ?: SEARCH
+            entries.firstOrNull { it.name == name } ?: QUICK_ADD
     }
 }
 
@@ -102,7 +102,7 @@ data class GabelwurfUiState(
     val todayKey: String = DateUtil.todayKey(),
     val selectedDateKey: String = DateUtil.todayKey(),
     val activeTab: MainTab = MainTab.DIARY,
-    val activeAddSubTab: AddSubTab = AddSubTab.SEARCH,
+    val activeAddSubTab: AddSubTab = AddSubTab.QUICK_ADD,
     val preferredMealForAdd: MealType = DateUtil.detectMealForHour(),
     val detectedMealForNow: MealType = DateUtil.detectMealForHour(),
     val currentGreeting: String = DateUtil.greetingForHour(),
@@ -447,7 +447,7 @@ class GabelwurfViewModel(
         savedStateHandle[KEY_ACTIVE_ADD_SUBTAB] = subTab.name
     }
 
-    fun openAddForMeal(meal: MealType, subTab: AddSubTab = AddSubTab.SEARCH) {
+    fun openAddForMeal(meal: MealType, subTab: AddSubTab = AddSubTab.QUICK_ADD) {
         preferredMealOverrideFlow.value = meal
         selectAddSubTab(subTab)
         selectTab(MainTab.ADD)
@@ -1100,9 +1100,18 @@ class GabelwurfViewModel(
     }
 
     suspend fun resolveBarcode(barcode: String): FoodProduct? {
-        val local = repository.findProductByBarcode(barcode)
-        if (local != null) return local
-        val online = offClient.findByBarcode(barcode).getOrNull()
+        val clean = barcode.trim()
+        if (clean.isEmpty()) return null
+        val variants = buildList {
+            add(clean)
+            if (clean.length == 12 && clean.all { it.isDigit() }) add("0$clean")
+            if (clean.length == 13 && clean.startsWith("0") && clean.all { it.isDigit() }) add(clean.substring(1))
+        }
+        for (candidate in variants) {
+            val local = repository.findProductByBarcode(candidate)
+            if (local != null) return local
+        }
+        val online = offClient.findByBarcode(clean).getOrNull()
         if (online != null) {
             repository.upsertProduct(online)
             return online

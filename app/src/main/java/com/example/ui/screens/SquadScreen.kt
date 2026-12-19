@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.domain.logic.BundleCodec
 import com.example.domain.model.SquadMember
+import com.example.ui.components.ClearFocusOnScrollEffect
 import com.example.ui.components.GabelwurfCard
 import com.example.ui.components.IosHairlineDivider
 import com.example.ui.components.IosSectionHeader
@@ -86,9 +87,7 @@ fun SquadScreen(
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress) focusManager.clearFocus()
-    }
+    ClearFocusOnScrollEffect(listState)
 
     val profile = state.socialProfile
     val reducedMotion = LocalReducedMotion.current
