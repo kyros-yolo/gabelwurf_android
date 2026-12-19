@@ -7,14 +7,20 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -60,7 +66,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -68,7 +73,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -77,12 +84,16 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -117,6 +128,7 @@ import com.example.ui.state.MainTab
 import com.example.ui.state.ToastUndoAction
 import com.example.ui.theme.GabelwurfTheme
 import com.example.ui.theme.Tactile3DPalette
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -203,8 +215,35 @@ private fun GabelwurfAppContent(
     val squadListState = rememberLazyListState()
     val settingsListState = rememberLazyListState()
 
+    val vmActiveTab by viewModel.activeTabState.collectAsStateWithLifecycle()
+    val focusManager = LocalFocusManager.current
+    var displayedTab by remember { mutableStateOf(vmActiveTab) }
+    var mountedTabs by remember { mutableStateOf(setOf(vmActiveTab)) }
+
+    LaunchedEffect(vmActiveTab) {
+        if (displayedTab != vmActiveTab) {
+            displayedTab = vmActiveTab
+        }
+        if (vmActiveTab !in mountedTabs) {
+            mountedTabs = mountedTabs + vmActiveTab
+        }
+    }
+
+    // Gently pre-warm remaining tab screens after initial load so every tab switch is literally 0ms
+    LaunchedEffect(state.isLoading) {
+        if (!state.isLoading) {
+            MainTab.entries.forEach { tab ->
+                if (tab !in mountedTabs) {
+                    delay(120)
+                    withFrameNanos { }
+                    mountedTabs = mountedTabs + tab
+                }
+            }
+        }
+    }
+
     val onTabSelected: (MainTab) -> Unit = { tab ->
-        if (tab == state.activeTab) {
+        if (tab == displayedTab) {
             scope.launch {
                 val targetState = when (tab) {
                     MainTab.DIARY -> diaryListState
@@ -218,6 +257,11 @@ private fun GabelwurfAppContent(
                 }
             }
         } else {
+            focusManager.clearFocus()
+            displayedTab = tab
+            if (tab !in mountedTabs) {
+                mountedTabs = mountedTabs + tab
+            }
             viewModel.selectTab(tab)
         }
     }
@@ -240,8 +284,10 @@ private fun GabelwurfAppContent(
         }
     }
 
-    if (state.activeTab != MainTab.DIARY) {
+    if (displayedTab != MainTab.DIARY) {
         BackHandler {
+            focusManager.clearFocus()
+            displayedTab = MainTab.DIARY
             viewModel.selectTab(MainTab.DIARY)
         }
     }
@@ -261,7 +307,7 @@ private fun GabelwurfAppContent(
             bottomBar = {
                 if (!isWideScreen) {
                     IosBottomTabBar(
-                        activeTab = state.activeTab,
+                        activeTab = displayedTab,
                         reducedMotion = reducedMotion,
                         onSelectTab = onTabSelected
                     )
@@ -280,7 +326,7 @@ private fun GabelwurfAppContent(
                             .windowInsetsPadding(WindowInsets.statusBars)
                     ) {
                         NAV_ITEMS.forEach { item ->
-                            val selected = state.activeTab == item.tab
+                            val selected = displayedTab == item.tab
                             val isAdd = item.tab == MainTab.ADD
                             NavigationRailItem(
                                 selected = selected,
@@ -314,7 +360,7 @@ private fun GabelwurfAppContent(
                             .widthIn(max = 680.dp)
                             .fillMaxWidth()
                     ) {
-                        val headerSubtitle = when (state.activeTab) {
+                        val headerSubtitle = when (displayedTab) {
                             MainTab.DIARY -> if (state.selectedDateKey == state.todayKey) {
                                 "${state.currentGreeting} · ${state.detectedMealForNow.labelDe}"
                             } else {
@@ -325,7 +371,7 @@ private fun GabelwurfAppContent(
                         }
 
                         GabelwurfTopHeader(
-                            title = state.activeTab.labelDe,
+                            title = displayedTab.labelDe,
                             subtitle = headerSubtitle,
                             streakDays = state.sevenDayAnalytics.streakDays
                         )
@@ -338,144 +384,162 @@ private fun GabelwurfAppContent(
                                 CircularProgressIndicator()
                             }
                         } else {
-                            // Instant tab switching with zero fade lag and preserved scroll states
+                            // Keep mounted tabs warm & pre-measured so switching is a zero-ms place-only swap
                             Box(modifier = Modifier.weight(1f)) {
-                                when (state.activeTab) {
-                                    MainTab.DIARY -> DiaryScreen(
-                                        state = state,
-                                        onShiftDate = viewModel::shiftDate,
-                                        onSelectDate = viewModel::selectDate,
-                                        onOpenFoodModal = { meal -> foodModalMeal = meal },
-                                        onOpenEditEntry = { entry -> editingEntry = entry },
-                                        onDeleteEntry = viewModel::deleteDiaryEntry,
-                                        onShareMeal = { meal ->
-                                            val shareUrl = viewModel.buildShareMealUrl(meal)
-                                            if (shareUrl != null) {
-                                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                                    type = "text/plain"
-                                                    putExtra(
-                                                        Intent.EXTRA_TEXT,
-                                                        "Mein ${meal.labelDe} in Gabelwurf: $shareUrl"
-                                                    )
+                                if (MainTab.DIARY in mountedTabs) {
+                                    KeepAliveTabSlot(active = displayedTab == MainTab.DIARY) {
+                                        DiaryScreen(
+                                            state = state,
+                                            onShiftDate = viewModel::shiftDate,
+                                            onSelectDate = viewModel::selectDate,
+                                            onOpenFoodModal = { meal -> foodModalMeal = meal },
+                                            onOpenEditEntry = { entry -> editingEntry = entry },
+                                            onDeleteEntry = viewModel::deleteDiaryEntry,
+                                            onShareMeal = { meal ->
+                                                val shareUrl = viewModel.buildShareMealUrl(meal)
+                                                if (shareUrl != null) {
+                                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                                        type = "text/plain"
+                                                        putExtra(
+                                                            Intent.EXTRA_TEXT,
+                                                            "Mein ${meal.labelDe} in Gabelwurf: $shareUrl"
+                                                        )
+                                                    }
+                                                    runCatching {
+                                                        context.startActivity(
+                                                            Intent.createChooser(sendIntent, "${meal.labelDe} teilen")
+                                                        )
+                                                    }.onFailure {
+                                                        viewModel.emitToast(shareUnavailableMsg)
+                                                    }
                                                 }
-                                                runCatching {
-                                                    context.startActivity(
-                                                        Intent.createChooser(sendIntent, "${meal.labelDe} teilen")
-                                                    )
-                                                }.onFailure {
-                                                    viewModel.emitToast(shareUnavailableMsg)
+                                            },
+                                            onCopyMealFromYesterday = { meal ->
+                                                val yesterday = DateUtil.shiftKey(state.selectedDateKey, -1)
+                                                viewModel.copyMealFromDate(meal, yesterday, state.selectedDateKey)
+                                            },
+                                            onCopyMealToToday = { meal ->
+                                                viewModel.copyMealFromDate(meal, state.selectedDateKey, state.todayKey)
+                                            },
+                                            onOpenAddActivity = {
+                                                editingActivity = null
+                                                showAddActivityDialog = true
+                                            },
+                                            onEditActivity = { activity ->
+                                                editingActivity = activity
+                                                showAddActivityDialog = true
+                                            },
+                                            onDeleteActivity = viewModel::deleteActivity,
+                                            onCreateDemoWeek = viewModel::createDemoWeek,
+                                            listState = diaryListState,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                }
+
+                                if (MainTab.ANALYTICS in mountedTabs) {
+                                    KeepAliveTabSlot(active = displayedTab == MainTab.ANALYTICS) {
+                                        AnalyticsScreen(
+                                            state = state,
+                                            onOpenAddMeasurement = {
+                                                editingMeasurement = null
+                                                showAddMeasurementDialog = true
+                                            },
+                                            onEditMeasurement = { m ->
+                                                editingMeasurement = m
+                                                showAddMeasurementDialog = true
+                                            },
+                                            onDeleteMeasurement = viewModel::deleteBodyMeasurement,
+                                            onOpenEditGoals = { showEditGoalsDialog = true },
+                                            onOpenQuickAdd = {
+                                                viewModel.openAddForMeal(
+                                                    DateUtil.resolveMealMode(state.preferences.defaultMealMode),
+                                                    AddSubTab.QUICK_ADD
+                                                )
+                                            },
+                                            onCreateDemoWeek = viewModel::createDemoWeek,
+                                            onDeleteDemoData = viewModel::deleteDemoData,
+                                            listState = analyticsListState,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                }
+
+                                if (MainTab.ADD in mountedTabs) {
+                                    KeepAliveTabSlot(active = displayedTab == MainTab.ADD) {
+                                        AddScreen(
+                                            state = state,
+                                            onSelectSubTab = viewModel::selectAddSubTab,
+                                            onSelectMeal = viewModel::setPreferredMealForAdd,
+                                            onLogProduct = { p, g, m -> viewModel.logProduct(p, g, m) },
+                                            onToggleFavorite = viewModel::toggleFavorite,
+                                            onEditCustomProduct = { product -> editingCustomProduct = product },
+                                            onSearchOnline = viewModel::searchOnlineFoods,
+                                            onClearOnlineResults = viewModel::clearOnlineResults,
+                                            onSendChatMessage = viewModel::sendChatMessage,
+                                            onImportChatItem = viewModel::importParsedChatItem,
+                                            onGoToSettings = { onTabSelected(MainTab.SETTINGS) },
+                                            onOpenBarcodeScanner = {
+                                                scannerMealOverride = null
+                                                showBarcodeScanner = true
+                                            },
+                                            onLookupBarcodeManual = { barcode, callback ->
+                                                scope.launch {
+                                                    val result = viewModel.resolveBarcode(barcode)
+                                                    callback(result)
                                                 }
-                                            }
-                                        },
-                                        onCopyMealFromYesterday = { meal ->
-                                            val yesterday = DateUtil.shiftKey(state.selectedDateKey, -1)
-                                            viewModel.copyMealFromDate(meal, yesterday, state.selectedDateKey)
-                                        },
-                                        onCopyMealToToday = { meal ->
-                                            viewModel.copyMealFromDate(meal, state.selectedDateKey, state.todayKey)
-                                        },
-                                        onOpenAddActivity = {
-                                            editingActivity = null
-                                            showAddActivityDialog = true
-                                        },
-                                        onEditActivity = { activity ->
-                                            editingActivity = activity
-                                            showAddActivityDialog = true
-                                        },
-                                        onDeleteActivity = viewModel::deleteActivity,
-                                        onCreateDemoWeek = viewModel::createDemoWeek,
-                                        listState = diaryListState,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
+                                            },
+                                            onCreateNewWithBarcode = viewModel::openNewProductWithBarcode,
+                                            onLogQuickAdd = { label, meal, kcal, p, c, f, fi ->
+                                                viewModel.logQuickAdd(label, meal, kcal, p, c, f, fi)
+                                            },
+                                            onCreateCustomProduct = viewModel::createAndOptionalLogCustomProduct,
+                                            onAnalyzeOcrImage = viewModel::analyzeNutritionImage,
+                                            onClearPendingOcr = viewModel::clearPendingOcrResult,
+                                            onClearPendingBarcode = viewModel::clearPendingBarcode,
+                                            onShowToast = viewModel::emitToast,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                }
 
-                                    MainTab.ANALYTICS -> AnalyticsScreen(
-                                        state = state,
-                                        onOpenAddMeasurement = {
-                                            editingMeasurement = null
-                                            showAddMeasurementDialog = true
-                                        },
-                                        onEditMeasurement = { m ->
-                                            editingMeasurement = m
-                                            showAddMeasurementDialog = true
-                                        },
-                                        onDeleteMeasurement = viewModel::deleteBodyMeasurement,
-                                        onOpenEditGoals = { showEditGoalsDialog = true },
-                                        onOpenQuickAdd = {
-                                            viewModel.openAddForMeal(
-                                                DateUtil.resolveMealMode(state.preferences.defaultMealMode),
-                                                AddSubTab.QUICK_ADD
-                                            )
-                                        },
-                                        onCreateDemoWeek = viewModel::createDemoWeek,
-                                        onDeleteDemoData = viewModel::deleteDemoData,
-                                        listState = analyticsListState,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
+                                if (MainTab.SQUAD in mountedTabs) {
+                                    KeepAliveTabSlot(active = displayedTab == MainTab.SQUAD) {
+                                        SquadScreen(
+                                            state = state,
+                                            onUpdateDisplayName = viewModel::updateSocialDisplayName,
+                                            onRedeemInviteOrBundle = viewModel::handleIncomingDeepLinkOrCode,
+                                            onCheerMember = viewModel::cheerSquadMember,
+                                            onRemoveMember = viewModel::removeSquadMember,
+                                            onShowToast = viewModel::emitToast,
+                                            listState = squadListState,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                }
 
-                                    MainTab.ADD -> AddScreen(
-                                        state = state,
-                                        onSelectSubTab = viewModel::selectAddSubTab,
-                                        onSelectMeal = viewModel::setPreferredMealForAdd,
-                                        onLogProduct = { p, g, m -> viewModel.logProduct(p, g, m) },
-                                        onToggleFavorite = viewModel::toggleFavorite,
-                                        onEditCustomProduct = { product -> editingCustomProduct = product },
-                                        onSearchOnline = viewModel::searchOnlineFoods,
-                                        onClearOnlineResults = viewModel::clearOnlineResults,
-                                        onSendChatMessage = viewModel::sendChatMessage,
-                                        onImportChatItem = viewModel::importParsedChatItem,
-                                        onGoToSettings = { viewModel.selectTab(MainTab.SETTINGS) },
-                                        onOpenBarcodeScanner = {
-                                            scannerMealOverride = null
-                                            showBarcodeScanner = true
-                                        },
-                                        onLookupBarcodeManual = { barcode, callback ->
-                                            scope.launch {
-                                                val result = viewModel.resolveBarcode(barcode)
-                                                callback(result)
-                                            }
-                                        },
-                                        onCreateNewWithBarcode = viewModel::openNewProductWithBarcode,
-                                        onLogQuickAdd = { label, meal, kcal, p, c, f, fi ->
-                                            viewModel.logQuickAdd(label, meal, kcal, p, c, f, fi)
-                                        },
-                                        onCreateCustomProduct = viewModel::createAndOptionalLogCustomProduct,
-                                        onAnalyzeOcrImage = viewModel::analyzeNutritionImage,
-                                        onClearPendingOcr = viewModel::clearPendingOcrResult,
-                                        onClearPendingBarcode = viewModel::clearPendingBarcode,
-                                        onShowToast = viewModel::emitToast,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-
-                                    MainTab.SQUAD -> SquadScreen(
-                                        state = state,
-                                        onUpdateDisplayName = viewModel::updateSocialDisplayName,
-                                        onRedeemInviteOrBundle = viewModel::handleIncomingDeepLinkOrCode,
-                                        onCheerMember = viewModel::cheerSquadMember,
-                                        onRemoveMember = viewModel::removeSquadMember,
-                                        onShowToast = viewModel::emitToast,
-                                        listState = squadListState,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-
-                                    MainTab.SETTINGS -> SettingsScreen(
-                                        state = state,
-                                        onUpdatePreferences = viewModel::updatePreferences,
-                                        onOpenEditGoals = { showEditGoalsDialog = true },
-                                        onSaveApiKey = viewModel::saveGeminiApiKey,
-                                        onTestApiKey = viewModel::testGeminiApiKey,
-                                        onClearApiKey = viewModel::clearGeminiApiKey,
-                                        onSetChatAutoAdd = viewModel::setChatAutoAdd,
-                                        onClearChatHistory = viewModel::clearChatHistory,
-                                        onResetSeedFoods = viewModel::resetSeedFoods,
-                                        onBuildBackupJson = viewModel::buildBackupJson,
-                                        onRestoreBackupJson = viewModel::restoreBackupJson,
-                                        onCreateDemoWeek = viewModel::createDemoWeek,
-                                        onDeleteDemoData = viewModel::deleteDemoData,
-                                        onResetAllData = viewModel::resetAllUserData,
-                                        onShowToast = viewModel::emitToast,
-                                        listState = settingsListState,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
+                                if (MainTab.SETTINGS in mountedTabs) {
+                                    KeepAliveTabSlot(active = displayedTab == MainTab.SETTINGS) {
+                                        SettingsScreen(
+                                            state = state,
+                                            onUpdatePreferences = viewModel::updatePreferences,
+                                            onOpenEditGoals = { showEditGoalsDialog = true },
+                                            onSaveApiKey = viewModel::saveGeminiApiKey,
+                                            onTestApiKey = viewModel::testGeminiApiKey,
+                                            onClearApiKey = viewModel::clearGeminiApiKey,
+                                            onSetChatAutoAdd = viewModel::setChatAutoAdd,
+                                            onClearChatHistory = viewModel::clearChatHistory,
+                                            onResetSeedFoods = viewModel::resetSeedFoods,
+                                            onBuildBackupJson = viewModel::buildBackupJson,
+                                            onRestoreBackupJson = viewModel::restoreBackupJson,
+                                            onCreateDemoWeek = viewModel::createDemoWeek,
+                                            onDeleteDemoData = viewModel::deleteDemoData,
+                                            onResetAllData = viewModel::resetAllUserData,
+                                            onShowToast = viewModel::emitToast,
+                                            listState = settingsListState,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -612,12 +676,38 @@ private fun GabelwurfAppContent(
 }
 
 @Composable
+private fun KeepAliveTabSlot(
+    active: Boolean,
+    content: @Composable () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints)
+                if (active) {
+                    layout(placeable.width, placeable.height) {
+                        placeable.place(0, 0)
+                    }
+                } else {
+                    layout(0, 0) {}
+                }
+            }
+            .then(if (active) Modifier else Modifier.clearAndSetSemantics {})
+    ) {
+        content()
+    }
+}
+
+@Composable
 private fun IosBottomTabBar(
     activeTab: MainTab,
     reducedMotion: Boolean,
     onSelectTab: (MainTab) -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val currentOnSelectTab by rememberUpdatedState(onSelectTab)
 
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -631,89 +721,162 @@ private fun IosBottomTabBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 64.dp)
+                    .heightIn(min = 66.dp)
                     .padding(horizontal = 4.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 NAV_ITEMS.forEach { item ->
                     val selected = activeTab == item.tab
+                    val currentSelected by rememberUpdatedState(selected)
+                    var isFingerDown by remember { mutableStateOf(false) }
+                    var firedOnDown by remember { mutableStateOf(false) }
+
                     if (item.tab == MainTab.ADD) {
                         val interactionSource = remember { MutableInteractionSource() }
                         val isPressed by interactionSource.collectIsPressedAsState()
-                        val pressOffsetPx = with(LocalDensity.current) { 3.5.dp.toPx() }
-                        val pressProgress by animateFloatAsState(
-                            targetValue = if (isPressed) 1f else 0f,
+                        val lipTravelPx = with(LocalDensity.current) { 6.2.dp.toPx() }
+                        val tapPulse = remember { Animatable(0f) }
+                        val plusRotation = remember { Animatable(0f) }
+                        val effectivePress = isFingerDown || isPressed
+
+                        val holdProgress by animateFloatAsState(
+                            targetValue = if (effectivePress) 1f else 0f,
                             animationSpec = if (reducedMotion) snap() else spring(
-                                dampingRatio = Spring.DampingRatioMediumBouncy,
-                                stiffness = 980f
+                                dampingRatio = 0.58f,
+                                stiffness = if (effectivePress) 1500f else 680f
                             ),
-                            label = "CenterAddPressProgress"
+                            label = "CenterAddHoldDepth"
                         )
-                        val iconScale by animateFloatAsState(
-                            targetValue = when {
-                                isPressed -> 0.93f
-                                selected -> 1.06f
-                                else -> 1f
-                            },
-                            animationSpec = if (reducedMotion) snap() else spring(
-                                dampingRatio = Spring.DampingRatioMediumBouncy,
-                                stiffness = 620f
-                            ),
-                            label = "CenterAddScale"
-                        )
+
+                        fun triggerPlusPressFeedback() {
+                            if (!reducedMotion) {
+                                scope.launch {
+                                    tapPulse.snapTo(1f)
+                                    tapPulse.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = spring(
+                                            dampingRatio = 0.52f,
+                                            stiffness = 460f
+                                        )
+                                    )
+                                }
+                                scope.launch {
+                                    plusRotation.animateTo(
+                                        targetValue = plusRotation.targetValue + 90f,
+                                        animationSpec = spring(
+                                            dampingRatio = 0.62f,
+                                            stiffness = 520f
+                                        )
+                                    )
+                                }
+                            }
+                        }
 
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 56.dp)
+                                .heightIn(min = 58.dp)
                                 .semantics { contentDescription = item.tab.labelDe }
+                                .pointerInput(item.tab) {
+                                    awaitEachGesture {
+                                        awaitFirstDown(requireUnconsumed = false)
+                                        isFingerDown = true
+                                        if (!currentSelected) {
+                                            firedOnDown = true
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            currentOnSelectTab(item.tab)
+                                            scope.launch {
+                                                withFrameNanos { }
+                                                triggerPlusPressFeedback()
+                                            }
+                                        } else {
+                                            firedOnDown = false
+                                            triggerPlusPressFeedback()
+                                        }
+                                        val up = waitForUpOrCancellation()
+                                        isFingerDown = false
+                                        if (up == null) firedOnDown = false
+                                    }
+                                }
                                 .clickable(
                                     interactionSource = interactionSource,
                                     indication = null,
                                     role = Role.Tab,
                                     onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onSelectTab(item.tab)
+                                        if (firedOnDown) {
+                                            firedOnDown = false
+                                        } else {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            currentOnSelectTab(item.tab)
+                                            scope.launch {
+                                                withFrameNanos { }
+                                                triggerPlusPressFeedback()
+                                            }
+                                        }
                                     }
                                 )
                                 .testTag("nav_${item.tab.route}"),
                             contentAlignment = Alignment.Center
                         ) {
-                            val faceBrush = if (selected) Tactile3DPalette.CenterAddBrushSelected else Tactile3DPalette.CenterAddBrush
+                            val faceBrush = if (selected || effectivePress) Tactile3DPalette.CenterAddBrushSelected else Tactile3DPalette.CenterAddBrush
                             val lipColor = Tactile3DPalette.CenterAddLip
-                            val borderColor = if (selected) Tactile3DPalette.CenterAddBorderSelected else Tactile3DPalette.CenterAddBorder
+                            val borderColor = if (selected || effectivePress) Tactile3DPalette.CenterAddBorderSelected else Tactile3DPalette.CenterAddBorder
                             val iconColor = Tactile3DPalette.CenterAddIcon
 
                             Box(
                                 modifier = Modifier
-                                    .graphicsLayer {
-                                        scaleX = iconScale
-                                        scaleY = iconScale
-                                    }
                                     .width(50.dp)
-                                    .height(54.dp)
+                                    .height(57.dp)
                             ) {
-                                // Round tactile 3D bottom lip
+                                // Deep round tactile 3D bottom lip (socket)
                                 Box(
                                     modifier = Modifier
                                         .size(50.dp)
                                         .align(Alignment.BottomCenter)
                                         .background(lipColor, CircleShape)
                                 )
-                                // Round tactile 3D gradient face
+                                // Round tactile 3D face that plunges deeply into the socket on press
                                 Box(
                                     modifier = Modifier
                                         .size(50.dp)
                                         .align(Alignment.TopCenter)
                                         .graphicsLayer {
-                                            translationY = pressProgress * pressOffsetPx
+                                            val depth = maxOf(holdProgress, tapPulse.value).coerceIn(0f, 1.08f)
+                                            translationY = depth * lipTravelPx
+                                            if (!reducedMotion) {
+                                                // Subtle mechanical cushion squash as it bottoms out
+                                                scaleX = 1f + depth * 0.025f
+                                                scaleY = 1f - depth * 0.03f
+                                            }
                                         }
                                         .background(faceBrush, CircleShape)
                                         .border(1.dp, borderColor, CircleShape),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Canvas(modifier = Modifier.size(22.dp)) {
+                                    // Subtle depressed shadow tint drawn only in draw phase
+                                    Box(
+                                        modifier = Modifier
+                                            .matchParentSize()
+                                            .graphicsLayer {
+                                                val depth = maxOf(holdProgress, tapPulse.value).coerceIn(0f, 1f)
+                                                alpha = depth * 0.14f
+                                            }
+                                            .background(Color.Black, CircleShape)
+                                    )
+                                    Canvas(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .graphicsLayer {
+                                                if (!reducedMotion) {
+                                                    val depth = maxOf(holdProgress, tapPulse.value).coerceIn(0f, 1f)
+                                                    val iconScale = 1f - (depth * 0.12f)
+                                                    scaleX = iconScale
+                                                    scaleY = iconScale
+                                                    rotationZ = plusRotation.value
+                                                }
+                                            }
+                                    ) {
                                         val stroke = 3.5.dp.toPx()
                                         val half = size.minDimension / 2f
                                         drawLine(
@@ -735,32 +898,74 @@ private fun IosBottomTabBar(
                             }
                         }
                     } else {
-                        val interactionSource = remember { MutableInteractionSource() }
-                        val isPressed by interactionSource.collectIsPressedAsState()
-                        val tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                        val iconScale by animateFloatAsState(
-                            targetValue = when {
-                                isPressed -> 0.88f
-                                selected -> 1.1f
-                                else -> 1.0f
-                            },
-                            animationSpec = if (reducedMotion) snap() else spring(
-                                dampingRatio = Spring.DampingRatioMediumBouncy,
-                                stiffness = 750f
-                            ),
-                            label = "TabIconBounce_${item.tab.route}"
-                        )
+                        val popScale = remember { Animatable(1f) }
+                        fun triggerIconPop() {
+                            if (!reducedMotion) {
+                                scope.launch {
+                                    popScale.stop()
+                                    popScale.animateTo(
+                                        targetValue = 1.24f,
+                                        animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing)
+                                    )
+                                    popScale.animateTo(
+                                        targetValue = 1f,
+                                        animationSpec = spring(
+                                            dampingRatio = 0.72f,
+                                            stiffness = 520f
+                                        )
+                                    )
+                                }
+                            }
+                        }
+
+                        val tint = if (selected || isFingerDown) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
                         Column(
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 52.dp)
+                                .heightIn(min = 54.dp)
+                                .pointerInput(item.tab) {
+                                    awaitEachGesture {
+                                        awaitFirstDown(requireUnconsumed = false)
+                                        isFingerDown = true
+                                        if (!currentSelected) {
+                                            firedOnDown = true
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            currentOnSelectTab(item.tab)
+                                            scope.launch {
+                                                withFrameNanos { }
+                                                triggerIconPop()
+                                            }
+                                        } else {
+                                            firedOnDown = false
+                                            scope.launch {
+                                                withFrameNanos { }
+                                                triggerIconPop()
+                                            }
+                                        }
+                                        val up = waitForUpOrCancellation()
+                                        isFingerDown = false
+                                        if (up == null) firedOnDown = false
+                                    }
+                                }
                                 .clickable(
-                                    interactionSource = interactionSource,
-                                    indication = ripple(bounded = false, radius = 28.dp),
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
                                     role = Role.Tab,
                                     onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onSelectTab(item.tab)
+                                        if (firedOnDown) {
+                                            firedOnDown = false
+                                        } else {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            currentOnSelectTab(item.tab)
+                                            scope.launch {
+                                                withFrameNanos { }
+                                                triggerIconPop()
+                                            }
+                                        }
                                     }
                                 )
                                 .padding(vertical = 4.dp)
@@ -775,8 +980,9 @@ private fun IosBottomTabBar(
                                 modifier = Modifier
                                     .size(22.dp)
                                     .graphicsLayer {
-                                        scaleX = iconScale
-                                        scaleY = iconScale
+                                        val s = popScale.value.coerceAtLeast(1f)
+                                        scaleX = s
+                                        scaleY = s
                                     }
                             )
                             Text(

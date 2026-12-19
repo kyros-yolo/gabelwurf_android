@@ -12,11 +12,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Celebration
 import androidx.compose.material.icons.filled.ContentCopy
@@ -49,8 +52,10 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.domain.logic.BundleCodec
 import com.example.domain.model.SquadMember
@@ -97,7 +102,9 @@ fun SquadScreen(
 
     LazyColumn(
         state = listState,
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .imePadding(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
@@ -111,23 +118,36 @@ fun SquadScreen(
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.Bottom
                         ) {
                             OutlinedTextField(
                                 value = nameInput,
                                 onValueChange = { nameInput = it },
-                                label = { Text("Anzeigename") },
+                                label = { Text("Anzeigename", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 singleLine = true,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(
+                                    onDone = {
+                                        if (nameInput.isNotBlank() && nameInput != profile?.displayName) {
+                                            onUpdateDisplayName(nameInput)
+                                            focusManager.clearFocus()
+                                        }
+                                    }
+                                ),
                                 modifier = Modifier.weight(1f)
                             )
                             Tactile3DButton(
-                                onClick = { onUpdateDisplayName(nameInput) },
+                                onClick = {
+                                    onUpdateDisplayName(nameInput)
+                                    focusManager.clearFocus()
+                                },
                                 enabled = nameInput.isNotBlank() && nameInput != profile?.displayName,
                                 style = Tactile3DButtonStyle.SECONDARY_DARK,
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                                modifier = Modifier.padding(bottom = 2.dp)
                             ) {
-                                Text("Sichern", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("Sichern", maxLines = 1, softWrap = false)
                             }
                         }
 
@@ -135,23 +155,43 @@ fun SquadScreen(
                             val personalCode = BundleCodec.personalInviteCode(profile)
                             val inviteUrl = BundleCodec.encodeSquadInviteUrl(profile)
                             Surface(
-                                shape = MaterialTheme.shapes.small,
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text("Einladungscode: $personalCode", style = MaterialTheme.typography.titleSmall)
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
                                     Text(
-                                        text = "ID: ${profile.userId}",
+                                        text = "DEIN EINLADUNGSCODE",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = personalCode,
+                                        style = MaterialTheme.typography.titleLarge.copy(
+                                            letterSpacing = 1.2.sp,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                    Text(
+                                        text = "Teile diesen Code oder Link mit Freunden.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        maxLines = 2
                                     )
                                 }
                             }
 
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
                                 Tactile3DButton(
                                     onClick = {
                                         scope.launch {
@@ -169,7 +209,7 @@ fun SquadScreen(
                                 ) {
                                     Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.size(6.dp))
-                                    Text("Kopieren", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("Kopieren", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                                 }
                                 Tactile3DButton(
                                     onClick = {
@@ -187,7 +227,7 @@ fun SquadScreen(
                                 ) {
                                     Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.size(6.dp))
-                                    Text("Teilen", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("Teilen", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
@@ -202,13 +242,27 @@ fun SquadScreen(
                 GabelwurfCard {
                     Column(
                         modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         OutlinedTextField(
                             value = inviteInput,
                             onValueChange = { inviteInput = it },
-                            label = { Text("Link, Code (GW-…) oder Mahlzeit-Token") },
+                            label = { Text("Code oder Link", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            placeholder = { Text("z. B. GW-A1B2C3 oder Link", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            supportingText = {
+                                Text("Für Squad-Codes, Einladungslinks und geteilte Mahlzeiten.")
+                            },
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    if (inviteInput.isNotBlank()) {
+                                        onRedeemInviteOrBundle(inviteInput)
+                                        inviteInput = ""
+                                        focusManager.clearFocus()
+                                    }
+                                }
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("squad_redeem_input")
@@ -217,6 +271,7 @@ fun SquadScreen(
                             onClick = {
                                 onRedeemInviteOrBundle(inviteInput)
                                 inviteInput = ""
+                                focusManager.clearFocus()
                             },
                             enabled = inviteInput.isNotBlank(),
                             modifier = Modifier
@@ -225,7 +280,7 @@ fun SquadScreen(
                         ) {
                             Icon(Icons.Filled.GroupAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.size(6.dp))
-                            Text("Einlösen / Importieren", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Code einlösen", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -299,16 +354,15 @@ private fun SquadMemberRow(
     val scope = rememberCoroutineScope()
     val cheerAnim = remember { Animatable(1f) }
     val subtitleText = remember(member.cheersCount, member.code) {
-        buildString {
-            append("${member.cheersCount} Cheers")
-            if (!member.code.isNullOrBlank()) append(" · ${member.code}")
-        }
+        val cheersLabel = if (member.cheersCount == 1) "1 Cheer" else "${member.cheersCount} Cheers"
+        if (!member.code.isNullOrBlank()) "$cheersLabel · ${member.code}" else cheersLabel
     }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -322,7 +376,9 @@ private fun SquadMemberRow(
             Text(
                 text = subtitleText,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
         Tactile3DButton(

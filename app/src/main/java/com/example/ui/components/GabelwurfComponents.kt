@@ -140,7 +140,9 @@ fun Tactile3DButton(
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
     val rimColor = remember(topRimColor) { topRimColor.copy(alpha = 0.7f) }
 
-    // GPU-only graphicsLayer translation & scale: zero layout passes and zero recomposition per frame
+    // GPU-only graphicsLayer translation & scale: zero layout passes and zero recomposition per frame.
+    // propagateMinConstraints lets fillMaxWidth()/weight(1f) expand the button while unconstrained
+    // Row children (e.g., "Sichern" or "Cheer") wrap tightly to their label instead of crushing siblings.
     Box(
         modifier = modifier
             .graphicsLayer {
@@ -150,7 +152,6 @@ fun Tactile3DButton(
                     scaleY = s
                 }
             }
-            .heightIn(min = minHeight + lipDepth)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -160,7 +161,8 @@ fun Tactile3DButton(
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onClick()
                 }
-            )
+            ),
+        propagateMinConstraints = true
     ) {
         Box(
             modifier = Modifier
@@ -171,7 +173,6 @@ fun Tactile3DButton(
 
         Box(
             modifier = Modifier
-                .fillMaxWidth()
                 .padding(bottom = lipDepth)
                 .graphicsLayer {
                     translationY = pressProgress.value * lipPressPx

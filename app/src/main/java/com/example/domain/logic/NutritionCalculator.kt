@@ -406,11 +406,413 @@ object NutritionCalculator {
 
     private class ScoredProduct(
         val product: FoodProduct,
+        val matchTier: Int,
         val favBucket: Boolean,
         val recentAt: Long,
         val startsWith: Boolean,
         val lowerName: String
     )
+
+    private val SEARCH_PHRASE_ALIASES: Map<String, List<String>> = normalizeAliasMap(
+        mapOf(
+            "peanut butter" to listOf("erdnussbutter"),
+            "peanutbutter" to listOf("erdnussbutter"),
+            "erdnuss mus" to listOf("erdnussbutter"),
+            "erdnussmus" to listOf("erdnussbutter"),
+            "almond butter" to listOf("mandelmus"),
+            "almondbutter" to listOf("mandelmus"),
+            "almond milk" to listOf("mandeldrink"),
+            "almondmilk" to listOf("mandeldrink"),
+            "oat milk" to listOf("haferdrink"),
+            "oatmilk" to listOf("haferdrink"),
+            "soy yogurt" to listOf("soja joghurtalternative"),
+            "soy yoghurt" to listOf("soja joghurtalternative"),
+            "greek yogurt" to listOf("griechischer joghurt"),
+            "greek yoghurt" to listOf("griechischer joghurt"),
+            "cottage cheese" to listOf("körniger frischkäse", "hüttenkäse"),
+            "cream cheese" to listOf("frischkäse"),
+            "goat cheese" to listOf("ziegenfrischkäse"),
+            "sour cream" to listOf("saure sahne", "schmand", "creme fraiche"),
+            "whipped cream" to listOf("schlagsahne"),
+            "heavy cream" to listOf("schlagsahne"),
+            "ice cream" to listOf("vanilleeis"),
+            "icecream" to listOf("vanilleeis"),
+            "scrambled eggs" to listOf("rührei"),
+            "scrambled egg" to listOf("rührei"),
+            "egg white" to listOf("eiklar"),
+            "egg whites" to listOf("eiklar"),
+            "chicken breast" to listOf("hähnchenbrust"),
+            "chicken thigh" to listOf("hähnchenkeule"),
+            "turkey breast" to listOf("putenbrust"),
+            "ground beef" to listOf("rinderhackfleisch"),
+            "minced beef" to listOf("rinderhackfleisch"),
+            "smoked salmon" to listOf("räucherlachs"),
+            "smoked tofu" to listOf("räuchertofu"),
+            "fish sticks" to listOf("fischstäbchen"),
+            "fish fingers" to listOf("fischstäbchen"),
+            "sweet potato" to listOf("süßkartoffel"),
+            "sweet potatoes" to listOf("süßkartoffel"),
+            "mashed potatoes" to listOf("kartoffelpüree"),
+            "french fries" to listOf("pommes"),
+            "bell pepper" to listOf("paprika"),
+            "red pepper" to listOf("paprika"),
+            "red cabbage" to listOf("rotkohl", "apfelrotkohl"),
+            "brussels sprouts" to listOf("rosenkohl"),
+            "green beans" to listOf("grüne bohnen"),
+            "kidney beans" to listOf("kidneybohnen"),
+            "white beans" to listOf("weiße bohnen"),
+            "black beans" to listOf("schwarze bohnen"),
+            "cherry tomatoes" to listOf("cherrytomaten", "cocktailtomaten"),
+            "olive oil" to listOf("olivenöl"),
+            "canola oil" to listOf("rapsöl"),
+            "rapeseed oil" to listOf("rapsöl"),
+            "coconut oil" to listOf("kokosöl"),
+            "coconut milk" to listOf("kokosmilch"),
+            "soy sauce" to listOf("sojasauce"),
+            "maple syrup" to listOf("ahornsirup"),
+            "apple sauce" to listOf("apfelmus"),
+            "applesauce" to listOf("apfelmus"),
+            "apple spritzer" to listOf("apfelschorle"),
+            "orange juice" to listOf("orangensaft"),
+            "dark chocolate" to listOf("zartbitter schokolade"),
+            "milk chocolate" to listOf("alpenvollmilch schokolade"),
+            "protein powder" to listOf("whey protein"),
+            "protein shake" to listOf("whey protein"),
+            "protein bar" to listOf("proteinriegel"),
+            "gummy bears" to listOf("gummibärchen", "goldbären"),
+            "gummibears" to listOf("gummibärchen", "goldbären"),
+            "sunflower seeds" to listOf("sonnenblumenkerne"),
+            "pumpkin seeds" to listOf("kürbiskerne"),
+            "chia seeds" to listOf("chiasamen"),
+            "flax seeds" to listOf("leinsamen"),
+            "rolled oats" to listOf("haferflocken"),
+            "black coffee" to listOf("kaffee schwarz"),
+            "coke zero" to listOf("cola zero"),
+            "diet coke" to listOf("cola zero"),
+            "red wine" to listOf("rotwein"),
+            "white wine" to listOf("weißwein"),
+            "wiener schnitzel" to listOf("schweineschnitzel paniert")
+        )
+    )
+
+    private val SEARCH_TOKEN_ALIASES: Map<String, List<String>> = normalizeAliasMap(
+        mapOf(
+            "peanut" to listOf("erdnuss"),
+            "peanuts" to listOf("erdnuss"),
+            "almond" to listOf("mandel"),
+            "almonds" to listOf("mandeln", "mandel"),
+            "walnut" to listOf("walnuss"),
+            "walnuts" to listOf("walnusskerne", "walnuss"),
+            "hazelnut" to listOf("haselnuss"),
+            "hazelnuts" to listOf("haselnusskerne", "haselnuss"),
+            "pistachio" to listOf("pistazien"),
+            "pistachios" to listOf("pistazien"),
+            "cashew" to listOf("cashew"),
+            "cashews" to listOf("cashewkerne"),
+            "oat" to listOf("hafer"),
+            "oats" to listOf("haferflocken", "hafer"),
+            "oatmeal" to listOf("haferflocken"),
+            "porridge" to listOf("haferflocken"),
+            "muesli" to listOf("müsli"),
+            "müsli" to listOf("müsli"),
+            "bread" to listOf("brot"),
+            "baguette" to listOf("baguette"),
+            "bun" to listOf("brötchen"),
+            "roll" to listOf("brötchen"),
+            "semmel" to listOf("brötchen"),
+            "schrippe" to listOf("brötchen"),
+            "wecken" to listOf("brötchen"),
+            "brezn" to listOf("brezel"),
+            "pretzel" to listOf("brezel", "salzstangen"),
+            "milk" to listOf("milch", "drink"),
+            "buttermilk" to listOf("buttermilch"),
+            "cream" to listOf("sahne", "schmand", "creme"),
+            "cheese" to listOf("käse", "gouda", "cheddar", "mozzarella", "feta", "parmesan", "emmentaler", "camembert", "ricotta"),
+            "käse" to listOf("käse", "gouda", "cheddar", "mozzarella", "feta", "parmesan", "emmentaler", "camembert", "ricotta", "harzer", "frischkäse"),
+            "yogurt" to listOf("joghurt", "skyr"),
+            "yoghurt" to listOf("joghurt", "skyr"),
+            "curd" to listOf("quark", "speisequark"),
+            "topfen" to listOf("speisequark"),
+            "egg" to listOf("hühner", "ei", "rührei"),
+            "eggs" to listOf("hühner", "ei", "rührei"),
+            "eier" to listOf("hühnerei", "rührei", "eier"),
+            "chicken" to listOf("hähnchen"),
+            "poulet" to listOf("hähnchen"),
+            "turkey" to listOf("puten"),
+            "beef" to listOf("rinder", "rind"),
+            "pork" to listOf("schweine"),
+            "bacon" to listOf("speck", "bacon"),
+            "ham" to listOf("schinken"),
+            "sausage" to listOf("wurst", "bratwurst", "wiener"),
+            "meatball" to listOf("frikadelle"),
+            "boulette" to listOf("frikadelle"),
+            "fleischpflanzerl" to listOf("frikadelle"),
+            "salmon" to listOf("lachs"),
+            "tuna" to listOf("thunfisch"),
+            "trout" to listOf("forelle"),
+            "shrimp" to listOf("garnelen"),
+            "prawns" to listOf("garnelen"),
+            "cod" to listOf("kabeljau"),
+            "pollock" to listOf("seelachs"),
+            "rice" to listOf("reis"),
+            "pasta" to listOf("pasta", "penne", "spaghetti", "nudeln"),
+            "noodles" to listOf("nudeln", "spaghetti"),
+            "potato" to listOf("kartoffel"),
+            "potatoes" to listOf("kartoffeln"),
+            "erdapfel" to listOf("kartoffel"),
+            "fries" to listOf("pommes"),
+            "chips" to listOf("kartoffelchips"),
+            "crisps" to listOf("kartoffelchips"),
+            "lentils" to listOf("linsen"),
+            "chickpeas" to listOf("kichererbsen"),
+            "beans" to listOf("bohnen"),
+            "peas" to listOf("erbsen"),
+            "corn" to listOf("mais"),
+            "broccoli" to listOf("brokkoli"),
+            "cauliflower" to listOf("blumenkohl"),
+            "cucumber" to listOf("gurke"),
+            "carrot" to listOf("karotten", "möhren"),
+            "carrots" to listOf("karotten", "möhren"),
+            "mohrrüben" to listOf("karotten", "möhren"),
+            "tomato" to listOf("tomaten"),
+            "tomatoes" to listOf("tomaten"),
+            "pepper" to listOf("paprika"),
+            "spinach" to listOf("spinat"),
+            "mushroom" to listOf("champignons"),
+            "mushrooms" to listOf("champignons"),
+            "pilze" to listOf("champignons"),
+            "onion" to listOf("zwiebeln"),
+            "onions" to listOf("zwiebeln"),
+            "garlic" to listOf("knoblauch"),
+            "asparagus" to listOf("spargel"),
+            "eggplant" to listOf("aubergine"),
+            "aubergines" to listOf("aubergine"),
+            "courgette" to listOf("zucchini"),
+            "leek" to listOf("lauch"),
+            "celery" to listOf("sellerie"),
+            "radish" to listOf("radieschen"),
+            "beetroot" to listOf("rote bete"),
+            "pumpkin" to listOf("kürbis"),
+            "lettuce" to listOf("rucola", "eisbergsalat"),
+            "arugula" to listOf("rucola"),
+            "rocket" to listOf("rucola"),
+            "salad" to listOf("salat"),
+            "apple" to listOf("apfel"),
+            "apples" to listOf("apfel"),
+            "banana" to listOf("banane"),
+            "bananas" to listOf("banane"),
+            "pear" to listOf("birne"),
+            "blueberry" to listOf("heidelbeeren"),
+            "blueberries" to listOf("heidelbeeren"),
+            "blaubeeren" to listOf("heidelbeeren"),
+            "strawberry" to listOf("erdbeeren"),
+            "strawberries" to listOf("erdbeeren"),
+            "raspberry" to listOf("himbeeren"),
+            "raspberries" to listOf("himbeeren"),
+            "blackberry" to listOf("brombeeren"),
+            "blackberries" to listOf("brombeeren"),
+            "grape" to listOf("weintrauben"),
+            "grapes" to listOf("weintrauben"),
+            "watermelon" to listOf("wassermelone"),
+            "pineapple" to listOf("ananas"),
+            "peach" to listOf("pfirsich"),
+            "nectarine" to listOf("nektarine"),
+            "plum" to listOf("pflaume", "zwetschge"),
+            "cherry" to listOf("kirschen"),
+            "cherries" to listOf("kirschen"),
+            "tangerine" to listOf("mandarine"),
+            "clementine" to listOf("clementine", "mandarine"),
+            "lemon" to listOf("zitrone"),
+            "pomegranate" to listOf("granatapfel"),
+            "dates" to listOf("datteln"),
+            "raisins" to listOf("rosinen"),
+            "olives" to listOf("oliven"),
+            "honey" to listOf("honig"),
+            "jam" to listOf("konfitüre"),
+            "marmalade" to listOf("konfitüre"),
+            "marmelade" to listOf("konfitüre"),
+            "nutella" to listOf("nuss nougat", "nutella"),
+            "chocolate" to listOf("schokolade"),
+            "cookie" to listOf("butterkeks"),
+            "cookies" to listOf("butterkeks"),
+            "biscuit" to listOf("butterkeks"),
+            "keks" to listOf("butterkeks"),
+            "pancake" to listOf("pfannkuchen"),
+            "pancakes" to listOf("pfannkuchen"),
+            "palatschinken" to listOf("pfannkuchen"),
+            "waffle" to listOf("waffel"),
+            "waffles" to listOf("waffel"),
+            "kebab" to listOf("döner"),
+            "döner" to listOf("döner"),
+            "mustard" to listOf("senf"),
+            "mayo" to listOf("mayonnaise"),
+            "vinegar" to listOf("balsamico"),
+            "oil" to listOf("olivenöl", "rapsöl", "kokosöl"),
+            "coffee" to listOf("kaffee", "cappuccino", "latte"),
+            "coke" to listOf("cola"),
+            "beer" to listOf("bier"),
+            "wine" to listOf("rotwein", "weißwein"),
+            "flaxseed" to listOf("leinsamen"),
+            "linseed" to listOf("leinsamen"),
+            "chia" to listOf("chiasamen"),
+            "sesame" to listOf("sesam", "tahini")
+        )
+    )
+
+    private fun normalizeAliasMap(raw: Map<String, List<String>>): Map<String, List<String>> {
+        val result = HashMap<String, List<String>>(raw.size)
+        for ((k, v) in raw) {
+            result[normalizeSearchText(k)] = v.map { normalizeSearchText(it) }.distinct()
+        }
+        return result
+    }
+
+    private fun normalizeSearchText(raw: String): String {
+        val sb = StringBuilder(raw.length + 8)
+        var i = 0
+        var lastWasSpace = true
+        val lower = raw.lowercase()
+        while (i < lower.length) {
+            val ch = lower[i]
+            val next = if (i + 1 < lower.length) lower[i + 1] else '\u0000'
+            when {
+                ch == 'ä' || ch == 'á' || ch == 'à' || ch == 'â' -> {
+                    sb.append('a')
+                    lastWasSpace = false
+                }
+                ch == 'ö' || ch == 'ó' || ch == 'ò' || ch == 'ô' -> {
+                    sb.append('o')
+                    lastWasSpace = false
+                }
+                ch == 'ü' || ch == 'ú' || ch == 'ù' || ch == 'û' -> {
+                    sb.append('u')
+                    lastWasSpace = false
+                }
+                ch == 'é' || ch == 'è' || ch == 'ê' -> {
+                    sb.append('e')
+                    lastWasSpace = false
+                }
+                ch == 'ß' -> {
+                    sb.append("ss")
+                    lastWasSpace = false
+                }
+                ch == 'a' && next == 'e' -> {
+                    sb.append('a')
+                    i++
+                    lastWasSpace = false
+                }
+                ch == 'o' && next == 'e' -> {
+                    sb.append('o')
+                    i++
+                    lastWasSpace = false
+                }
+                ch == 'u' && next == 'e' -> {
+                    sb.append('u')
+                    i++
+                    lastWasSpace = false
+                }
+                ch.isLetterOrDigit() -> {
+                    sb.append(ch)
+                    lastWasSpace = false
+                }
+                else -> {
+                    if (!lastWasSpace) {
+                        sb.append(' ')
+                        lastWasSpace = true
+                    }
+                }
+            }
+            i++
+        }
+        return sb.toString().trim()
+    }
+
+    private fun editDistanceWithin1(a: String, b: String): Boolean {
+        val la = a.length
+        val lb = b.length
+        if (kotlin.math.abs(la - lb) > 1) return false
+        var i = 0
+        var j = 0
+        var diffs = 0
+        while (i < la && j < lb) {
+            if (a[i] == b[j]) {
+                i++
+                j++
+            } else {
+                diffs++
+                if (diffs > 1) return false
+                when {
+                    la > lb -> i++
+                    lb > la -> j++
+                    else -> {
+                        i++
+                        j++
+                    }
+                }
+            }
+        }
+        if (i < la || j < lb) diffs++
+        return diffs <= 1
+    }
+
+    private fun computeSearchTier(
+        normQuery: String,
+        compactQuery: String,
+        queryTokens: List<String>,
+        phraseTargets: List<String>,
+        product: FoodProduct
+    ): Int {
+        val rawBarcode = product.barcode.orEmpty()
+        if (rawBarcode.contains(normQuery)) return 4
+
+        val normName = normalizeSearchText(product.name)
+        val normBrand = product.brand?.let { normalizeSearchText(it) }.orEmpty()
+        val combinedText = if (normBrand.isNotEmpty()) "$normName $normBrand" else normName
+        val compactCombined = combinedText.replace(" ", "")
+
+        if (normName.contains(normQuery)) return 4
+        if (normBrand.isNotEmpty() && normBrand.contains(normQuery)) return 3
+        if (compactQuery.length >= 4 && compactCombined.contains(compactQuery)) return 3
+
+        for (alias in phraseTargets) {
+            if (combinedText.contains(alias) || compactCombined.contains(alias.replace(" ", ""))) {
+                return 3
+            }
+        }
+
+        if (queryTokens.isEmpty()) return 0
+
+        var usedFuzzy = false
+        var wordTokensCache: List<String>? = null
+
+        for (token in queryTokens) {
+            var tokenMatched = combinedText.contains(token)
+            if (!tokenMatched) {
+                val aliases = SEARCH_TOKEN_ALIASES[token]
+                if (aliases != null) {
+                    for (alias in aliases) {
+                        if (combinedText.contains(alias) || compactCombined.contains(alias.replace(" ", ""))) {
+                            tokenMatched = true
+                            break
+                        }
+                    }
+                }
+            }
+            if (!tokenMatched && token.length >= 5) {
+                val words = wordTokensCache ?: combinedText.split(' ').also { wordTokensCache = it }
+                for (w in words) {
+                    if (w.length >= 4 && (editDistanceWithin1(token, w) || (w.length > token.length && editDistanceWithin1(token, w.take(token.length))))) {
+                        tokenMatched = true
+                        usedFuzzy = true
+                        break
+                    }
+                }
+            }
+            if (!tokenMatched) return 0
+        }
+
+        return if (usedFuzzy) 1 else 2
+    }
 
     fun rankProducts(
         products: List<FoodProduct>,
@@ -418,8 +820,15 @@ object NutritionCalculator {
         query: String,
         filterMode: FoodFilterMode = FoodFilterMode.ALLE
     ): List<FoodProduct> {
-        val trimmed = query.trim().lowercase()
-        val hasQuery = trimmed.isNotEmpty()
+        val rawTrimmed = query.trim().lowercase()
+        val normQuery = normalizeSearchText(rawTrimmed)
+        val hasQuery = normQuery.isNotEmpty()
+        val compactQuery = normQuery.replace(" ", "")
+        val queryTokens = if (hasQuery) normQuery.split(' ').filter { it.isNotEmpty() } else emptyList()
+        val phraseTargets = if (hasQuery) {
+            (SEARCH_PHRASE_ALIASES[normQuery].orEmpty() + SEARCH_PHRASE_ALIASES[compactQuery].orEmpty()).distinct()
+        } else emptyList()
+
         val scored = ArrayList<ScoredProduct>(products.size)
 
         for (p in products) {
@@ -432,28 +841,46 @@ object NutritionCalculator {
             }
 
             val lowerName = p.name.lowercase()
-            if (hasQuery) {
-                val nameHit = lowerName.contains(trimmed)
-                val brandHit = !nameHit && (p.brand?.lowercase()?.contains(trimmed) == true)
-                val barcodeHit = !nameHit && !brandHit && (p.barcode?.contains(trimmed) == true)
-                if (!nameHit && !brandHit && !barcodeHit) continue
+            val matchTier = if (hasQuery) {
+                val tier = computeSearchTier(
+                    normQuery = normQuery,
+                    compactQuery = compactQuery,
+                    queryTokens = queryTokens,
+                    phraseTargets = phraseTargets,
+                    product = p
+                )
+                if (tier == 0) continue
+                tier
+            } else {
+                0
             }
 
+            val normName = if (hasQuery) normalizeSearchText(p.name) else ""
             scored += ScoredProduct(
                 product = p,
+                matchTier = matchTier,
                 favBucket = if (filterMode == FoodFilterMode.ZULETZT) false else p.isFavorite,
                 recentAt = recentAt,
-                startsWith = hasQuery && lowerName.startsWith(trimmed),
+                startsWith = hasQuery && (lowerName.startsWith(rawTrimmed) || normName.startsWith(normQuery)),
                 lowerName = lowerName
             )
         }
 
-        scored.sortWith(
-            compareByDescending<ScoredProduct> { it.favBucket }
-                .thenByDescending { it.recentAt }
-                .thenByDescending { it.startsWith }
-                .thenBy { it.lowerName }
-        )
+        if (hasQuery) {
+            scored.sortWith(
+                compareByDescending<ScoredProduct> { it.matchTier }
+                    .thenByDescending { it.startsWith }
+                    .thenByDescending { it.favBucket }
+                    .thenByDescending { it.recentAt }
+                    .thenBy { it.lowerName }
+            )
+        } else {
+            scored.sortWith(
+                compareByDescending<ScoredProduct> { it.favBucket }
+                    .thenByDescending { it.recentAt }
+                    .thenBy { it.lowerName }
+            )
+        }
 
         return scored.map { it.product }
     }

@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
@@ -206,6 +207,7 @@ class GabelwurfViewModel(
     private val activeTabFlow = MutableStateFlow(
         MainTab.fromRoute(savedStateHandle.get<String>(KEY_ACTIVE_TAB))
     )
+    val activeTabState: StateFlow<MainTab> = activeTabFlow.asStateFlow()
     private val activeAddSubTabFlow = MutableStateFlow(
         AddSubTab.fromName(savedStateHandle.get<String>(KEY_ACTIVE_ADD_SUBTAB))
     )

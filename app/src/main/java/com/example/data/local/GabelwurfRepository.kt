@@ -84,7 +84,10 @@ class GabelwurfRepository(
         val foodDao = db.foodProductDao()
         val currentSeedVer = preferencesStore.getSeedVersion()
         if (currentSeedVer < SeedDataProvider.SEED_VERSION || foodDao.countAll() == 0) {
-            val existingFavIds = productsFlow.first().filter { it.isFavorite }.map { it.id }.toSet()
+            val rawFavIds = productsFlow.first().filter { it.isFavorite }.map { it.id }.toSet()
+            val shouldClearLegacyDefaults = currentSeedVer in 1 until 4 &&
+                rawFavIds == SeedDataProvider.LEGACY_DEFAULT_FAVORITE_IDS
+            val existingFavIds = if (shouldClearLegacyDefaults) emptySet() else rawFavIds
             val seedEntities = SeedDataProvider.createSeedFoods().map { food ->
                 val keepFav = if (existingFavIds.isNotEmpty()) food.id in existingFavIds else food.isFavorite
                 food.copy(isFavorite = keepFav).toEntity()

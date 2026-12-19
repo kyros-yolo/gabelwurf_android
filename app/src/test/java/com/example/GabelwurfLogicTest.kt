@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.data.local.SeedDataProvider
 import com.example.domain.logic.NutritionCalculator
 import com.example.domain.model.ActivityEntry
 import com.example.domain.model.BodyMeasurement
@@ -182,5 +183,64 @@ class GabelwurfLogicTest {
             goals = DailyGoals(ageYears = 25, activityLevel = 1.75, bmrSexOffset = 5.0)
         )
         assertTrue("Expected higher TDEE for younger/more active profile", high.adaptiveTdee > low.adaptiveTdee)
+    }
+
+    @Test
+    fun `seed database has at least 213 unique everyday foods and zero default favorites`() {
+        val seeds = SeedDataProvider.createSeedFoods()
+        assertTrue("Expected at least 213 seed foods, got ${seeds.size}", seeds.size >= 213)
+        assertEquals(
+            "All seed food IDs must be unique",
+            seeds.size,
+            seeds.distinctBy { it.id }.size
+        )
+        assertTrue(
+            "No seed food should be favorited by default",
+            seeds.none { it.isFavorite }
+        )
+    }
+
+    @Test
+    fun `rankProducts resolves English aliases, regional synonyms, umlaut variants, and small typos`() {
+        val seeds = SeedDataProvider.createSeedFoods()
+
+        fun search(q: String): List<String> =
+            NutritionCalculator.rankProducts(seeds, emptyList(), q).map { it.name }
+
+        val pbResults = search("peanut butter")
+        assertTrue("peanut butter -> Erdnussbutter: $pbResults", pbResults.any { it.contains("Erdnussbutter", ignoreCase = true) })
+
+        val pbCompact = search("peanutbutter")
+        assertTrue("peanutbutter -> Erdnussbutter: $pbCompact", pbCompact.any { it.contains("Erdnussbutter", ignoreCase = true) })
+
+        val erdnussmus = search("Erdnussmus")
+        assertTrue("Erdnussmus -> Erdnussbutter: $erdnussmus", erdnussmus.any { it.contains("Erdnussbutter", ignoreCase = true) })
+
+        val erdnussTypo = search("erdnusbutter")
+        assertTrue("erdnusbutter (1-typo) -> Erdnussbutter: $erdnussTypo", erdnussTypo.any { it.contains("Erdnussbutter", ignoreCase = true) })
+
+        val chicken = search("chicken breast")
+        assertTrue("chicken breast -> Hähnchenbrust: $chicken", chicken.any { it.contains("Hähnchenbrust", ignoreCase = true) })
+
+        val oatmeal = search("oatmeal")
+        assertTrue("oatmeal -> Haferflocken: $oatmeal", oatmeal.any { it.contains("Haferflocken", ignoreCase = true) })
+
+        val scrambled = search("scrambled eggs")
+        assertTrue("scrambled eggs -> Rührei: $scrambled", scrambled.any { it.contains("Rührei", ignoreCase = true) })
+
+        val blueberries = search("blueberries")
+        assertTrue("blueberries -> Heidelbeeren: $blueberries", blueberries.any { it.contains("Heidelbeeren", ignoreCase = true) })
+
+        val blaubeeren = search("blaubeeren")
+        assertTrue("blaubeeren -> Heidelbeeren: $blaubeeren", blaubeeren.any { it.contains("Heidelbeeren", ignoreCase = true) })
+
+        val kaese = search("kaese")
+        assertTrue("kaese -> Käse: $kaese", kaese.any { it.contains("Käse", ignoreCase = true) || it.contains("käse", ignoreCase = true) })
+
+        val semmel = search("semmel")
+        assertTrue("semmel -> Brötchen: $semmel", semmel.any { it.contains("Brötchen", ignoreCase = true) })
+
+        val oatsTypo = search("haferfloken")
+        assertTrue("haferfloken (1-typo) -> Haferflocken: $oatsTypo", oatsTypo.any { it.contains("Haferflocken", ignoreCase = true) })
     }
 }
